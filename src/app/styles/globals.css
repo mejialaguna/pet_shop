@@ -520,6 +520,11 @@ button:disabled {
     font-size: 11.8vw;
   }
 }
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

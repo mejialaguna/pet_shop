@@ -1,13 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { FiChevronRight, FiClock, FiFileText, FiSearch, FiUser } from 'react-icons/fi';
 import { PiPawPrintFill } from 'react-icons/pi';
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Toaster } from '@/components/ui/toaster';
-import { Guest, PetActions } from '@/interfaces/Pet';
-import { isHere } from '@/lib/pets';
+import { Guest, PetActions, PetHistory } from '@/interfaces/Pet';
+import { isHere, recentHistory } from '@/lib/pets';
 
 import Avatar from './Avatar';
 import PawAssistant from './PawAssistant';
@@ -24,7 +24,9 @@ function Stamp({ date }: { date: Date }) {
 function ActivityLog({ pets }: { pets: Guest[] }) {
   const items = pets
     .flatMap((p) => p.activity.map((item) => ({ ...item, name: p.name, owner: p.ownerName })))
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    // Each pet has at most this many rows loaded, so a longer list could skip some.
+    .slice(0, recentHistory);
   return (
     <Dialog>
       <DialogTrigger className="btn bordered" aria-label="Activity log">
@@ -33,7 +35,9 @@ function ActivityLog({ pets }: { pets: Guest[] }) {
       </DialogTrigger>
       <DialogContent className="pet-dialog">
         <DialogTitle>Activity log</DialogTitle>
-        <DialogDescription>Profile changes and visits for this account.</DialogDescription>
+        <DialogDescription>
+          The {recentHistory} latest profile changes and visits for this account.
+        </DialogDescription>
         <ol className="history-list">
           {items.map((item) => (
             <li key={item.id}>
@@ -53,39 +57,72 @@ function ActivityLog({ pets }: { pets: Guest[] }) {
   );
 }
 
-function History({ pet, notes }: { pet: Guest; notes: boolean }) {
+type LoadHistory = (id: string) => Promise<PetHistory | null>;
+
+function History({ pet, notes, load }: { pet: Guest; notes: boolean; load?: LoadHistory }) {
+  const [all, setAll] = useState<PetHistory>();
+  const [state, setState] = useState<'' | 'loading' | 'failed'>('');
+  const list = useRef<HTMLOListElement>(null);
+  const { visits, activity } = all ?? pet;
+  const partial = !all && (notes ? pet.activity : pet.visits).length >= recentHistory;
+
+  async function loadAll() {
+    if (!load || state === 'loading') return;
+    setState('loading');
+    try {
+      const result = await load(pet.id);
+      if (result) {
+        setAll(result);
+        // The button goes away now, so move focus to the list.
+        list.current?.focus();
+      }
+      setState(result ? '' : 'failed');
+    } catch {
+      setState('failed');
+    }
+  }
+
   return (
-    <ol className="history-list">
-      {notes
-        ? pet.activity
-            .filter((a) => a.note)
-            .map((a) => (
-              <li key={a.id}>
-                <small>
-                  <Stamp date={a.createdAt} /> · {a.source}
-                </small>
-                <p className="whitespace-pre-wrap">{a.note}</p>
+    <>
+      <ol className="history-list" ref={list} tabIndex={-1}>
+        {notes
+          ? activity
+              .filter((a) => a.note)
+              .map((a) => (
+                <li key={a.id}>
+                  <small>
+                    <Stamp date={a.createdAt} /> · {a.source}
+                  </small>
+                  <p className="whitespace-pre-wrap">{a.note}</p>
+                </li>
+              ))
+          : visits.map((v) => (
+              <li key={v.id}>
+                <strong>{v.checkedOutAt ? 'Completed visit' : 'Checked in'}</strong>
+                <p>
+                  <Stamp date={v.checkedInAt} /> →{' '}
+                  {v.checkedOutAt ? <Stamp date={v.checkedOutAt} /> : 'Still here'}
+                </p>
+                {v.imported && <small>Imported using the profile creation date</small>}
               </li>
-            ))
-        : pet.visits.map((v) => (
-            <li key={v.id}>
-              <strong>{v.checkedOutAt ? 'Completed visit' : 'Checked in'}</strong>
-              <p>
-                <Stamp date={v.checkedInAt} /> →{' '}
-                {v.checkedOutAt ? <Stamp date={v.checkedOutAt} /> : 'Still here'}
-              </p>
-              {v.imported && <small>Imported using the profile creation date</small>}
-            </li>
-          ))}
-    </ol>
+            ))}
+      </ol>
+      {load && partial && (
+        <button className="btn bordered" aria-disabled={state === 'loading'} onClick={loadAll}>
+          {state === 'loading' ? 'Loading…' : 'Show all history'}
+        </button>
+      )}
+      {state === 'failed' && <p role="alert">Could not load the history. Please try again.</p>}
+    </>
   );
 }
 
 export default function Dashboard({
   pets,
   demo,
+  loadHistory,
   ...actions
-}: PetActions & { pets: Guest[]; demo?: boolean }) {
+}: PetActions & { pets: Guest[]; demo?: boolean; loadHistory?: LoadHistory }) {
   const [selectedId, select] = useState('');
   const [query, search] = useState('');
   const [showAll, setAll] = useState(false);
@@ -194,7 +231,12 @@ export default function Dashboard({
                 <p className="whitespace-pre-wrap">{active.notes}</p>
               </>
             ) : (
-              <History pet={active} notes={tab === 'Care history'} />
+              <History
+                key={active.id + active.revision}
+                pet={active}
+                notes={tab === 'Care history'}
+                load={loadHistory}
+              />
             )}
             <PetDialog
               mode={isHere(active) ? 'checkout' : 'checkin'}

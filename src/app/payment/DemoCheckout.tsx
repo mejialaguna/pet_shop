@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import { useSession } from 'next-auth/react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FiArrowLeft, FiArrowRight, FiCheck, FiCreditCard, FiInfo, FiLoader, FiLock } from 'react-icons/fi';
 
 import milo from '../../../public/milo.webp';
@@ -21,6 +21,12 @@ export default function DemoCheckout({ email, name }: { email: string; name: str
   const [error, setError] = useState('');
   const pending = step === 'processing';
   const complete = step === 'success';
+  const confirmation = useRef<HTMLHeadingElement>(null);
+
+  // The Pay button is gone by now, so move focus to the result.
+  useEffect(() => {
+    if (complete) confirmation.current?.focus();
+  }, [complete]);
 
   async function pay() {
     if (pending) return;
@@ -80,11 +86,13 @@ export default function DemoCheckout({ email, name }: { email: string; name: str
         </section>
         <section className="payment-sheet" aria-label="Demo payment">
           {complete ? (
-            <div className="payment-confirmation" role="status">
+            <div className="payment-confirmation">
               <span>
                 <FiCheck />
               </span>
-              <h2>Demo payment successful</h2>
+              <h2 ref={confirmation} tabIndex={-1}>
+                Demo payment successful
+              </h2>
               <p>No money was charged. You have dashboard access until you log out.</p>
               <a className="pay-button" href="/app/dashboard">
                 Open dashboard <FiArrowRight />

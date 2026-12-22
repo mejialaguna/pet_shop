@@ -2,7 +2,7 @@ import 'server-only';
 
 import { Prisma } from '@prisma/client';
 
-import { Change, changedFields, labels } from './pets';
+import { Change, changedFields, labels, recentHistory } from './pets';
 import prisma from './prisma';
 
 export function loadGuests(userId: string) {
@@ -16,10 +16,21 @@ export function loadGuests(userId: string) {
       ownerName: true,
       imageUrl: true,
       notes: true,
+      // The open visit is always the newest, so isHere stays correct.
+      visits: { orderBy: { checkedInAt: 'desc' }, take: recentHistory },
+      activity: { orderBy: { createdAt: 'desc' }, take: recentHistory },
+    },
+    orderBy: { updatedAt: 'desc' },
+  });
+}
+
+export function loadHistory(userId: string, id: string) {
+  return prisma.pet.findFirst({
+    where: { id, userId },
+    select: {
       visits: { orderBy: { checkedInAt: 'desc' } },
       activity: { orderBy: { createdAt: 'desc' } },
     },
-    orderBy: { updatedAt: 'desc' },
   });
 }
 

@@ -218,6 +218,9 @@ test('unexpected IDs and invented edit values cannot reach a save', async () => 
     { age: 8 },
     { newName: 'Lulu' },
     { notes: 'Missing data' },
+    { newOwnerName: 'Jo' },
+    { ownerName: 'Morgan Lee' },
+    { imageUrl: 'https://example.com/x.jpg' },
     { asked: 'question' },
     { asked: 'condition' },
     { asked: 'negated' },
@@ -236,7 +239,41 @@ test('unexpected IDs and invented edit values cannot reach a save', async () => 
       }
     );
     assert(called);
-    assert.equal(reply.status, 'answered');
+    assert.equal(reply.status, 'answered', JSON.stringify(extra));
+  }
+  const unnamed = await runPaw(
+    'She just turned 5. Please update her profile.',
+    context,
+    persist,
+    async () => ({
+      name: 'update_pet',
+      args,
+    })
+  );
+  assert.equal(unnamed.status, 'answered');
+});
+
+test('special characters in a pet name do not break requests for any pet', async () => {
+  const pets = [guest, { ...guest, id: 'c456789012345678901234567', name: 'Bo {jr}' }];
+  assert.match((await runPaw('Who is here?', { ...context, pets }, persist)).answer, /2 pets/);
+  assert.equal((await runPaw('Set Luna’s age to 4', { ...context, pets }, persist)).status, 'save');
+  assert.deepEqual((await runPaw('Tell me about Bo {jr}', { ...context, pets }, persist)).petIds, [
+    pets[1].id,
+  ]);
+});
+
+test('a care note that is too long names the limit and keeps the check-in open', async () => {
+  const draft = { name: 'Max', age: 4, ownerName: 'Sam' };
+  const notes = 'a'.repeat(1100);
+  const model = async () => ({
+    name: 'supply_checkin_details',
+    args: { pet: null, age: null, reference: false, ownerName: null, notes, imageUrl: null },
+  });
+  for (const interpreter of [undefined, model]) {
+    const reply = await runPaw(notes, { ...context, draft }, persist, interpreter);
+    assert.equal(reply.status, 'draft');
+    assert.deepEqual(reply.proposal, draft);
+    assert.match(reply.answer, /Care notes can be up to 1,000 characters/);
   }
 });
 
@@ -536,7 +573,11 @@ test('questions get natural wording from matched pets only, and edits keep exact
   assert.match(partial.answer, /Luna[\s\S]*Rex/);
   const full = await runPaw('Which pets do we have?', ctx, persist, list, async () => 'Luna and Rex.');
   assert.equal(full.answer, 'Luna and Rex.');
-  const never = async () => assert.fail('edits must not be reworded');
+  let reworded = 0;
+  const never = async () => {
+    reworded++;
+    return 'Reworded';
+  };
   const saved = await runPaw('Update Luna’s age to 4', ctx, persist, read, never);
   assert.equal(saved.status, 'save');
   const refused = await runPaw(
@@ -550,6 +591,7 @@ test('questions get natural wording from matched pets only, and edits keep exact
     never
   );
   assert.match(refused.answer, /No changes made/);
+  assert.equal(reworded, 0);
 });
 
 test('instructions and help never contain fixed pet names', async () => {

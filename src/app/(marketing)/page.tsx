@@ -61,7 +61,7 @@ export default function Page() {
               </a>
             </div>
           </div>
-          <Portrait showStatus />
+          <Portrait hero />
         </section>
         <Features />
         <section className="demo" id="demo">

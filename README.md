@@ -1,6 +1,6 @@
 # PetCare
 
-PetCare uses Next.js, Prisma and PostgreSQL to manage pet daycare records. Use Node.js 20 or later for the LangChain tools.
+PetCare uses Next.js, Prisma and PostgreSQL to manage pet daycare records. Use Node.js 22, the version in `.nvmrc`.
 
 ## Run locally with an existing database
 
@@ -37,7 +37,7 @@ A live site uses Stripe unless you set `PETCARE_DEMO_CHECKOUT=true`. Set it only
 
 Run `npx prisma generate` and `npx prisma migrate deploy` after updating from the original roster. Restart any running development server to load the new client. This migration uses the old profile creation date as the start of each imported open visit and saves the current care notes. It cannot recover previously deleted profiles.
 
-On the dashboard, **Check in** creates a profile. For a returning guest, select **All pets**, choose a profile and click **Check in again**. **Check out** closes the current visit. **Visit history**, **Care history** and **Activity** show visits, versions of care notes and the source of each change.
+On the dashboard, **Check in** creates a profile. For a returning guest, select **All pets**, choose a profile and click **Check in again**. **Check out** closes the current visit. **Visit history**, **Care history** and **Activity** show visits, versions of care notes and the source of each change. The dashboard loads the 30 latest visits and changes for each pet. **Show all history** loads the rest for one pet.
 
 Open **Paw Assistant** in the lower right corner. Local mode recognizes common English requests, including the following.
 

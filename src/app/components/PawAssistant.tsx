@@ -3,7 +3,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { FiArrowUp, FiCheck, FiChevronRight, FiLoader, FiMinus, FiX } from 'react-icons/fi';
-import { PiPawPrintFill } from 'react-icons/pi';
+import { PiPawPrintFill, PiSparkleFill } from 'react-icons/pi';
 
 import { askPaw, conversation, resolvePaw } from '@/actions/assistant';
 import { Guest } from '@/interfaces/Pet';
@@ -24,15 +24,19 @@ export default function PawAssistant({ pets, onSelect }: Props) {
   const drag = useRef<{ x: number; y: number } | null>(null);
   const [entries, setEntries] = useState<Turn[]>([]);
   const [text, setText] = useState('');
-  const [model, setModel] = useState<string | null>(null);
+  const [model, setModel] = useState<string | null>();
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
   const [older, setOlder] = useState(false);
   const feed = useRef<HTMLDivElement>(null);
   const previousHeight = useRef(0);
   const input = useRef<HTMLTextAreaElement>(null);
+  const minimize = useRef<HTMLButtonElement>(null);
   const last = entries.at(-1);
   const suggestions = ['Who’s here?', 'Today’s summary', 'Dietary restrictions', 'Check in a pet'];
+  const progress =
+    busy === 'asking' ? 'Checking your request…' : busy === 'saving' ? 'Saving…' : busy ? 'Loading…' : '';
   const byId = new Map(pets.map((p) => [p.id, p]));
 
   useEffect(() => {
@@ -43,13 +47,10 @@ export default function PawAssistant({ pets, onSelect }: Props) {
           previousHeight.current = 0;
         }
         const focus = document.activeElement;
-        if (
-          !busy &&
-          !error &&
-          window.innerWidth > 720 &&
-          (focus === panel.current || focus === document.body)
-        ) {
-          input.current?.focus({ preventScroll: true });
+        // A pressed button is disabled while busy, which drops its focus. Small screens keep the keyboard closed.
+        if (!busy && (focus === panel.current || focus === document.body)) {
+          const target = window.innerWidth > 720 ? input.current : panel.current;
+          target?.focus({ preventScroll: true });
         }
       });
       return () => cancelAnimationFrame(frame);
@@ -83,6 +84,7 @@ export default function PawAssistant({ pets, onSelect }: Props) {
     setBusy('asking');
     setText(prompt);
     setError('');
+    setAnnouncement('');
     try {
       const result = await askPaw(prompt, Intl.DateTimeFormat().resolvedOptions().timeZone, last?.id);
       if ('error' in result) {
@@ -98,6 +100,7 @@ export default function PawAssistant({ pets, onSelect }: Props) {
         result,
       ]);
       setText('');
+      setAnnouncement(result.answer);
       if (result.status === 'saved') onSelect(result.petIds[0]);
     } catch {
       setError('Message failed. Please try again.');
@@ -109,6 +112,7 @@ export default function PawAssistant({ pets, onSelect }: Props) {
   async function decide(id: string, confirmed: boolean) {
     setBusy('saving');
     setError('');
+    setAnnouncement('');
     try {
       const result = await resolvePaw(id, confirmed);
       if (!result.ok) {
@@ -126,6 +130,7 @@ export default function PawAssistant({ pets, onSelect }: Props) {
             : t
         )
       );
+      setAnnouncement(confirmed ? 'Checkout saved.' : 'Cancelled. No changes.');
       if (result.id) onSelect(result.id);
     } catch {
       setError('Unable to finish. Reopen the chat to check the result.');
@@ -191,14 +196,22 @@ export default function PawAssistant({ pets, onSelect }: Props) {
             <div>
               <Dialog.Title>Paw Assistant</Dialog.Title>
               <Dialog.Description>
-                {busy === 'loading'
-                  ? 'Loading…'
-                  : model
-                    ? model + ' · Shares pet details with OpenAI'
-                    : 'Local mode · No API calls'}
+                {busy === 'loading' ? (
+                  'Loading…'
+                ) : model ? (
+                  <span className="paw-model">
+                    <PiSparkleFill aria-hidden="true" />
+                    Luna 
+                  </span>
+                ) : model === null ? (
+                  'Local mode'
+                ) : (
+                  'Not connected'
+                )}
               </Dialog.Description>
             </div>
             <button
+              ref={minimize}
               aria-label={minimized ? 'Restore assistant' : 'Minimize assistant'}
               title={minimized ? 'Restore' : 'Minimize'}
               aria-expanded={!minimized}
@@ -210,7 +223,12 @@ export default function PawAssistant({ pets, onSelect }: Props) {
               <FiX />
             </Dialog.Close>
           </header>
-          <div className="paw-feed" ref={feed} role="log" aria-label="Conversation">
+          {/* The feed holds saved messages, so only this block is read out as things happen. */}
+          <div className="sr-only">
+            <p role="status">{progress || announcement}</p>
+            <p role="alert">{error}</p>
+          </div>
+          <div className="paw-feed" ref={feed} role="log" aria-live="off" aria-label="Conversation">
             {older && (
               <button className="older" disabled={!!busy} onClick={() => load(true)}>
                 Earlier messages
@@ -254,7 +272,10 @@ export default function PawAssistant({ pets, onSelect }: Props) {
                         disabled={!!busy}
                         onClick={() => {
                           onSelect(id);
-                          if (window.innerWidth <= 720) setMinimized(true);
+                          if (window.innerWidth <= 720) {
+                            setMinimized(true);
+                            minimize.current?.focus();
+                          }
                         }}
                       >
                         <Avatar pet={pet} />
@@ -290,16 +311,12 @@ export default function PawAssistant({ pets, onSelect }: Props) {
               </div>
             ))}
             {busy && (
-              <p role="status" className="paw-thinking">
+              <p className="paw-thinking">
                 <FiLoader className="animate-spin" />
-                {busy === 'asking' ? 'Checking your request…' : busy === 'saving' ? 'Saving…' : 'Loading…'}
+                {progress}
               </p>
             )}
-            {error && (
-              <p role="alert" className="error">
-                {error}
-              </p>
-            )}
+            {error && <p className="error">{error}</p>}
           </div>
           <footer>
             {!!entries.length && !['draft', 'pending'].includes(last?.status ?? '') && (
@@ -326,7 +343,7 @@ export default function PawAssistant({ pets, onSelect }: Props) {
                 rows={2}
                 maxLength={1200}
                 value={text}
-                disabled={!!busy}
+                readOnly={!!busy}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

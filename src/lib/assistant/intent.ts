@@ -57,7 +57,7 @@ const clean = (text: string) =>
     .replace(/[.?!]+$/, '')
     .trim();
 export function mentioned(text: string, name: string) {
-  const escaped = name.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp('(?:^|[^\\p{L}\\d])' + escaped + '(?=$|[^\\p{L}\\d])', 'iu').test(text);
 }
 

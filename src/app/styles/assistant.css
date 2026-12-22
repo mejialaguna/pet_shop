@@ -177,6 +177,15 @@
 .paw-panel header p {
   line-height: 1.3;
 }
+.paw-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.paw-model svg {
+  flex: none;
+  color: var(--violet);
+}
 .paw-panel header button:hover {
   background: var(--lilac);
   color: var(--violet);

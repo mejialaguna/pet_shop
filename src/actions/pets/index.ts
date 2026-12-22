@@ -6,10 +6,16 @@ import { PetEssentials, PetResult, VisitAction } from '@/interfaces/Pet';
 import { currentOwner } from '@/lib/actionsUtils';
 import { changeSchema } from '@/lib/pets';
 import prisma from '@/lib/prisma';
-import { applyChange, changeFailure, loadGuests, transactionOptions } from '@/lib/roster';
+import { applyChange, changeFailure, loadGuests, loadHistory, transactionOptions } from '@/lib/roster';
+import { petIdSchema } from '@/lib/validations';
 
 export async function getPets() {
   return loadGuests(await currentOwner());
+}
+
+export async function petHistory(id: string) {
+  const userId = await currentOwner();
+  return petIdSchema.safeParse(id).success ? loadHistory(userId, id) : null;
 }
 
 async function commit(input: unknown): Promise<PetResult> {

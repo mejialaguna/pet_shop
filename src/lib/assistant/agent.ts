@@ -1,3 +1,5 @@
+import type { ZodIssue } from 'zod';
+
 import {
   Draft,
   Intent,
@@ -37,6 +39,21 @@ const maxShared = 60;
 
 function noChange(answer: string): Reply {
   return { answer, petIds: [], status: 'answered' };
+}
+
+// Say which detail is too long, and keep an open check-in so its details are not lost.
+function invalid(issue: ZodIssue | undefined, draft?: Draft): Reply {
+  const field = issue?.path[0];
+  const label = field === 'notes' ? 'Care notes' : field === 'imageUrl' ? 'A photo link' : 'A name';
+  const known = ['notes', 'imageUrl', 'pet', 'ownerName', 'newName', 'newOwnerName'].includes(String(field));
+  const answer =
+    issue?.code === 'too_big' && known
+      ? label +
+        ' can be up to ' +
+        Number(issue.maximum).toLocaleString('en-US') +
+        ' characters. No changes made.'
+      : 'I couldn’t verify those details. No changes made.';
+  return draft ? { answer, petIds: [], status: 'draft', proposal: draft } : noChange(answer);
 }
 
 function includesAge(prompt: string, age: number) {
@@ -101,14 +118,16 @@ export async function runPaw<T>(
     const selected = tools.find((t) => t.definition.name === request.name);
     if (!selected) return persist(noChange('That operation is unavailable. No changes made.'));
     const parsed = selected.schema.safeParse(request.args);
-    if (!parsed.success) return persist(noChange('I couldn’t verify those details. No changes made.'));
+    if (!parsed.success) return persist(invalid(parsed.error.issues[0], draft));
     byModel = true;
     return selected.invoke(parsed.data);
   }
   const local = direct ?? localRequest(prompt, context.pets, context.draft);
   const selected = tools.find((t) => t.action === local.action);
   if (!selected) return persist(noChange('Please repeat your request.'));
-  return selected.invoke(selected.localArgs(local));
+  const parsed = selected.schema.safeParse(selected.localArgs(local));
+  if (!parsed.success) return persist(invalid(parsed.error.issues[0], draft));
+  return selected.invoke(parsed.data);
 }
 
 // The model judges what the user means. Local mode has no model, so it uses the wording rules in intent.ts.

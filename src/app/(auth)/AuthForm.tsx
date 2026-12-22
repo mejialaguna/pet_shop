@@ -65,6 +65,7 @@ export default function AuthForm({
               placeholder="Jamie Green"
               autoComplete="name"
               maxLength={100}
+              aria-invalid={!!errors.name}
               {...register('name', { validate: (value) => !!value.trim() || 'Enter your name.' })}
             />
             {errors.name && <small role="alert">{errors.name.message}</small>}
@@ -77,6 +78,7 @@ export default function AuthForm({
             autoComplete="email"
             placeholder="you@example.com"
             maxLength={100}
+            aria-invalid={!!errors.email}
             {...register('email', { required: 'Enter your email address.' })}
           />
           {errors.email && <small role="alert">{errors.email.message}</small>}
@@ -90,6 +92,8 @@ export default function AuthForm({
               placeholder={signup ? 'Create a password' : 'Enter your password'}
               autoComplete={signup ? 'new-password' : 'current-password'}
               maxLength={100}
+              aria-invalid={!!errors.password}
+              aria-describedby={errors.password && 'password-error'}
               {...register('password', { required: 'Enter a password.' })}
             />
             <button
@@ -100,7 +104,11 @@ export default function AuthForm({
               <Icon />
             </button>
           </div>
-          {errors.password && <small role="alert">{errors.password.message}</small>}
+          {errors.password && (
+            <small id="password-error" role="alert">
+              {errors.password.message}
+            </small>
+          )}
         </div>
         {signup && (
           <label>
@@ -109,6 +117,7 @@ export default function AuthForm({
               type={visible ? 'text' : 'password'}
               placeholder="Repeat your password"
               autoComplete="new-password"
+              aria-invalid={!!errors.confirmPassword}
               {...register('confirmPassword', {
                 validate: (value, data) => value === data.password || 'Passwords do not match.',
               })}

@@ -3,11 +3,17 @@ import { FiCheck } from 'react-icons/fi';
 
 import milo from '../../../public/milo.webp';
 
-export default function Portrait({ showStatus = false }: { showStatus?: boolean }) {
+// Only the landing page preloads the picture. Elsewhere small screens hide it, and a lazy image is not fetched then.
+export default function Portrait({ hero = false }: { hero?: boolean }) {
   return (
     <div className="portrait">
       <div className="portrait-cutout">
-        <Image priority unoptimized src={milo} alt="A smiling golden retriever wearing a purple bandana" />
+        <Image
+          priority={hero}
+          unoptimized
+          src={milo}
+          alt="A smiling golden retriever wearing a purple bandana"
+        />
       </div>
       <svg
         className="doodles"
@@ -36,7 +42,7 @@ export default function Portrait({ showStatus = false }: { showStatus?: boolean 
         />
         <path d="M584 385L598 383L599 398" stroke="currentColor" strokeWidth="3.5" />
       </svg>
-      {showStatus && (
+      {hero && (
         <div className="checkin-sticker">
           <span>
             <FiCheck strokeWidth={3} />
