@@ -1,120 +1,56 @@
-'use client';
-
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Label } from '@radix-ui/react-label';
-import { useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
-import { usePetContent } from '@/hooks/usePetContent';
-import { PetEssentials } from '@/interfaces/Pet';
+import { Pet } from '@/interfaces/Pet';
 import { petFormSchema, TPetForm } from '@/lib/validations';
 
-import PetFormBtn from './pet-form-btn';
+interface Props {
+  pet?: Pet;
+  pending: boolean;
+  onSave: (data: TPetForm) => Promise<void>;
+}
 
-type PetFormProps = {
-  title?: string;
-  onFormSubmission?: () => void;
-  isNew?: boolean;
-};
-
-export default function PetForm({
-  title,
-  onFormSubmission,
-  isNew = true,
-}: PetFormProps) {
-  const { handleAddPet, selectedPet, handleEditPet } = usePetContent();
+export default function PetForm({ pet, pending, onSave }: Props) {
   const {
     register,
-    trigger,
-    getValues,
+    handleSubmit,
     formState: { errors },
   } = useForm<TPetForm>({
-
-    // ** this resolver is handling the validation of the form using zod, and no longer need to add the validation in the input components e.g. {...register('imageUrl', {required: true})} now we only need to add {...register('imageUrl')}
-
     resolver: zodResolver(petFormSchema),
-    defaultValues:
-      selectedPet && !isNew
-        ? {
-            name: selectedPet?.name,
-            ownerName: selectedPet?.ownerName,
-            imageUrl: selectedPet?.imageUrl,
-            age: selectedPet?.age,
-            notes: selectedPet?.notes,
-          }
-        : undefined,
+    defaultValues: pet,
   });
-
-  const handleAction = useCallback(async () => {
-     const result = await trigger();
-     if (!result) return;
-
-     onFormSubmission?.();
-
-    const petData = getValues();
-
-    const sanitizedPetData: PetEssentials = {
-      ...petData,
-      imageUrl:
-        petData?.imageUrl && typeof petData?.imageUrl === 'string'
-          ? petData?.imageUrl
-          : 'https://res.cloudinary.com/jlml/image/upload/v1732854541/shop-with-me/nl7nmglwobqi3thdvoor.jpg',
-      age: +petData?.age, 
-    };
-
-     const action = isNew
-       ? () => handleAddPet(sanitizedPetData)
-       : () => selectedPet?.id && handleEditPet(selectedPet.id, sanitizedPetData);
-
-     await action();
-  }, [getValues, handleAddPet, handleEditPet, isNew, onFormSubmission, selectedPet?.id, trigger]);
-
   return (
-    <form action={handleAction} className='flex flex-col'>
-      <div className='space-y-3 text-lg'>
-        <div className='space-y-1'>
-          <Label htmlFor='name'>Name</Label>
-          <Input id='name' {...register('name')} />
-          {errors.name && <p className='text-red-500 text-xs'>{errors.name.message}</p>}
-        </div>
-
-        <div className='space-y-1'>
-          <Label htmlFor='ownerName'>Owner Name</Label>
-          <Input
-            id='ownerName'
-            {...register('ownerName')}
-          />
-          {errors.ownerName && (
-            <p className='text-red-500 text-xs'>{errors.ownerName.message}</p>
-          )}
-        </div>
-
-        <div className='space-y-1'>
-          <Label htmlFor='imageUrl'>Image Url</Label>
-          <Input id='imageUrl' {...register('imageUrl')} />
-          {errors.imageUrl && (
-            <p className='text-red-500'>{errors.imageUrl.message}</p>
-          )}
-        </div>
-
-        <div className='space-y-1'>
-          <Label htmlFor='age'>Age</Label>
-          <Input id='age' {...register('age')} />
-          {errors.age && <p className='text-red-500 text-xs'>{errors.age.message}</p>}
-        </div>
-
-        <div className='space-y-1'>
-          <Label htmlFor='notes'>Notes</Label>
-          <Textarea id='notes' {...register('notes')} />
-          {errors.notes && (
-            <p className='text-red-500 text-xs'>{errors.notes.message}</p>
-          )}
-        </div>
+    <form className="fields" noValidate onSubmit={handleSubmit(onSave)}>
+      <div className="grid grid-cols-[1fr_7rem] gap-4">
+        <label>
+          Pet name
+          <input {...register('name')} placeholder="Milo" />
+          {errors.name && <small role="alert">{errors.name.message}</small>}
+        </label>
+        <label>
+          Age (years)
+          <input type="number" min="1" {...register('age')} placeholder="3" />
+          {errors.age && <small role="alert">{errors.age.message}</small>}
+        </label>
       </div>
-
-      <PetFormBtn title={title} isNew={isNew} />
+      <label>
+        Owner name
+        <input {...register('ownerName')} placeholder="Jamie Green" />
+        {errors.ownerName && <small role="alert">{errors.ownerName.message}</small>}
+      </label>
+      <label>
+        Photo URL (optional)
+        <input type="url" placeholder="https://" {...register('imageUrl')} />
+        {errors.imageUrl && <small role="alert">{errors.imageUrl.message}</small>}
+      </label>
+      <label>
+        Care notes
+        <textarea rows={3} placeholder="Meals, routines, or special instructions" {...register('notes')} />
+        {errors.notes && <small role="alert">{errors.notes.message}</small>}
+      </label>
+      <button disabled={pending} type="submit" className="btn">
+        {pending ? 'Saving…' : pet ? 'Save changes' : 'Check in pet'}
+      </button>
     </form>
   );
 }

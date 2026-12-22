@@ -1,18 +1,29 @@
-import { ContentBlock, LogoutButton } from '@/app/components';
+import { FiCheckCircle, FiUser } from 'react-icons/fi';
+
+import LogoutButton from '@/app/components/LogoutButton';
 import { isLoggedIn } from '@/lib/actionsUtils';
 
-export default async function Page() {
-  const session = await isLoggedIn()
+export const metadata = { title: 'Account' };
 
+export default async function Page() {
+  const { user } = await isLoggedIn();
   return (
-    <main className='mx-7'>
-      <h1 className='font-semibold text-2xl leading-6 my-8 text-white'>
-        Hello {session.user?.name}
-      </h1>
-      <ContentBlock additionalClasses='h-[500px] flex flex-col gap-3 justify-center items-center'>
-        <p>logged in as {session.user?.email}</p>
-        <LogoutButton />
-      </ContentBlock>
+    <main className="account">
+      <span className="avatar">
+        <FiUser />
+      </span>
+      <h1>My account</h1>
+      <dl>
+        <dt>Name</dt>
+        <dd>{user.name}</dd>
+        <dt>Email address</dt>
+        <dd>{user.email}</dd>
+        <dt>PetCare plan</dt>
+        <dd>
+          <FiCheckCircle /> {user.demoAccess ? 'Demo access until logout' : 'Lifetime access'}
+        </dd>
+      </dl>
+      <LogoutButton />
     </main>
   );
 }

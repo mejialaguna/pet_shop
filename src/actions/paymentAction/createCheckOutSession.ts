@@ -1,29 +1,43 @@
 'use server';
 
-import { redirect } from 'next/navigation';
+import Stripe from 'stripe';
 
 import { isLoggedIn } from '@/lib/actionsUtils';
-
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+import { demoCheckoutEnabled } from '@/lib/checkout';
+import prisma from '@/lib/prisma';
 
 export async function createCheckoutSession() {
-  // authentication check
-  const session = await isLoggedIn();
-
-  // create checkout session
-  const checkoutSession = await stripe.checkout.sessions.create({
-    customer_email: session.user?.email,
-    line_items: [
-      {
-        price: process.env.STRIPE_PRICE_ID,
-        quantity: 1,
-      },
-    ],
-    mode: 'payment',
-    success_url: `${process.env.CANONICAL_URL}/payment?success=true`,
-    cancel_url: `${process.env.CANONICAL_URL}/payment?cancelled=true`,
+  const { user } = await isLoggedIn();
+  if (user.hasAccess) return '/app/dashboard';
+  if (demoCheckoutEnabled) return '/payment?checkout=demo';
+  // A payment may have settled in another tab before this session refreshed.
+  const account = await prisma.user.findUniqueOrThrow({
+    where: { id: user.id },
+    select: { hasAccess: true, email: true },
   });
-  // redirect user
-  redirect(checkoutSession.url);
+  if (account.hasAccess) return '/payment?success=true';
+
+  const { STRIPE_SECRET_KEY, STRIPE_PRICE_ID, CANONICAL_URL } = process.env;
+  if (!STRIPE_SECRET_KEY || !STRIPE_PRICE_ID || !CANONICAL_URL) return null;
+
+  try {
+    const stripe = new Stripe(STRIPE_SECRET_KEY);
+    const session = await stripe.checkout.sessions.create({
+      customer_email: account.email,
+      client_reference_id: user.id,
+      line_items: [{ price: STRIPE_PRICE_ID, quantity: 1 }],
+      mode: 'payment',
+      success_url: `${CANONICAL_URL}/payment?success=true`,
+      cancel_url: `${CANONICAL_URL}/payment?cancelled=true`,
+    });
+    return session.url;
+  } catch (error) {
+    // Stripe messages can include parts of the secret key.
+    if (error instanceof Stripe.errors.StripeError) {
+      // eslint-disable-next-line no-console
+      console.error('Stripe checkout failed', error.type, error.code);
+      return null;
+    }
+    throw error;
+  }
 }

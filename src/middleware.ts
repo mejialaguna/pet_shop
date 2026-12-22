@@ -1,15 +1,9 @@
-// import { NextResponse } from 'next/server';
+import NextAuth from 'next-auth';
 
-import { auth } from './lib/auth';
+import { authConfig } from './lib/auth.config';
 
-// export function middleware(request: Request) {
-//   // eslint-disable-next-line no-console
-//   console.log('middleware', request.url);
-//   return NextResponse.next();
-// }
-
-export default auth;
+export const { auth: middleware } = NextAuth(authConfig);
 
 export const config = {
-  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],
+  matcher: ['/', '/login', '/signup', '/payment', '/app/:path*'],
 };

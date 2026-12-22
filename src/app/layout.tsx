@@ -1,27 +1,23 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
+import localFont from 'next/font/local';
 import { SessionProvider } from 'next-auth/react';
+
 import './styles/globals.css';
+import './styles/workspace.css';
+import './styles/assistant.css';
 
-
-const inter = Inter({ subsets: ['latin'] });
+const inter = localFont({ src: './styles/inter-latin.woff2', weight: '100 900', display: 'swap' });
 
 export const metadata: Metadata = {
-  title: 'Pet dayCare app',
-  description: 'Show pets the love they deserve at PetCare DayCare – where every tail wags with happiness!',
+  title: { default: 'PetCare | Pet daycare management', template: '%s | PetCare' },
+  description: 'Manage pet check-ins, owner details and daily care notes in one place with PetCare.',
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang='en'>
-      <body
-        className={`${inter.className} text-sm text-zinc-900 bg-[#E5E8EC] min-h-screen`}
-      >
-        <SessionProvider> {children}</SessionProvider>
+    <html lang="en">
+      <body className={inter.className}>
+        <SessionProvider>{children}</SessionProvider>
       </body>
     </html>
   );
