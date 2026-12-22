@@ -1,11 +1,12 @@
 import type { ZodIssue } from 'zod';
 
+import { statesAge } from './ages';
 import { chatFacts, Message, PastTurn, toMessages } from './history';
 import { Draft, Intent, directAgeEdit, localFollowUp, localRefusal, localRequest, mentioned } from './intent';
 import { newGuest, plan, Reply } from './plan';
 import { createPawTools, ToolDefinition, ToolRequest } from './tools';
 import type { Guest } from '../../interfaces/Pet';
-import { ageText, statesAge } from '../age';
+import { ageText } from '../age';
 import { isHere } from '../pets';
 
 type Context = {
@@ -183,6 +184,8 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
       imageUrl: imageUrl ?? draft.imageUrl,
     };
   }
+  // A day is 0.003 years, and the smallest age on file is 0.01.
+  if (intent.age && intent.age > 0 && intent.age < 0.01) intent = { ...intent, age: 0.01 };
   if (writing) {
     if (intent.pet && !(continuing && intent.pet === draft?.name) && !knowsPet(intent.pet))
       return refuse('Please include the pet’s full name in your request.');
@@ -223,5 +226,19 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
       (followUp && needsPet.includes(intent.action) && !lastPetId))
   )
     return refuse('Which pet do you mean? Include their full name.');
-  return plan(intent, pets, timeZone, followUp && !draft ? lastPetId : undefined);
+  const reply = plan(intent, pets, timeZone, followUp && !draft ? lastPetId : undefined);
+  if (!continuing || !draft) return reply;
+  // A corrected name can match a saved pet that cannot be checked in. Keep the details typed so far.
+  if (reply.status === 'answered' && draft.name && intent.pet !== draft.name) return keepOpen(reply, draft);
+  // A returning pet keeps its saved profile, so no detail changed.
+  const kept = reply.status === 'draft' || (reply.status === 'save' && reply.change.kind === 'create');
+  if (!kept) return reply;
+  // Show each corrected detail, so that a misread message is visible before the profile is saved.
+  const { pet, ownerName, age } = intent;
+  const changes = [
+    draft.name && pet && pet !== draft.name && 'The pet’s name is now ' + pet + '.',
+    draft.ownerName && ownerName && ownerName !== draft.ownerName && 'The owner is now ' + ownerName + '.',
+    draft.age && age && age !== draft.age && 'The age is now ' + ageText(age) + '.',
+  ].filter(Boolean);
+  return { ...reply, answer: [...changes, reply.answer].join('\n') };
 }

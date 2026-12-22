@@ -47,6 +47,7 @@ Open **Paw Assistant** in the lower right corner. Local mode recognizes common E
 - “Who owns Luna?” or “When was Luna’s last visit?”
 - “Which pets have dietary restrictions?” searches current notes by keyword. Verify the notes before acting.
 - “Update Luna’s age to 4 and owner to Sam.” Then try “Rename her to Luna Belle.”
+- “Set Luna’s age to 6 months.” Ages can also be “2.5”, “1/2 year” or “1 year and 7 months”.
 - “Add a note for Luna: Bring water.” or “Remove note for Luna: Bring water.”
 - “Check in Max, a 3-year-old dog owned by John.” Follow the prompts for missing details.
 - “Check out Max.”

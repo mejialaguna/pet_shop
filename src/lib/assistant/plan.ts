@@ -29,7 +29,7 @@ export function newGuest(data: Draft): Reply {
     : !data.ownerName
       ? 'Who is the owner?'
       : !data.age
-        ? 'How old is the pet?'
+        ? 'How old is the pet? For example, 2 years or 6 months.'
         : !data.notes
           ? 'What care notes should I add?'
           : null;
@@ -47,7 +47,14 @@ export function newGuest(data: Draft): Reply {
 
 // The model chooses the filters. The records and the arithmetic stay on the server.
 function queryPets(intent: Intent, pets: Guest[], timeZone: string, now: Date): Reply {
-  const { status, minAge, maxAge, olderThan, youngerThan, sort, limit, measure = 'list' } = intent;
+  const { status, sort, limit, measure = 'list' } = intent;
+  // Saved ages have two decimals, so 7 months is 0.58. Compare with the same precision.
+  const [minAge, maxAge, olderThan, youngerThan] = [
+    intent.minAge,
+    intent.maxAge,
+    intent.olderThan,
+    intent.youngerThan,
+  ].map((age) => (age === undefined ? undefined : Math.round(age * 100) / 100));
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
   const day = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone });
   const stamp = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone });
@@ -82,7 +89,9 @@ function queryPets(intent: Intent, pets: Guest[], timeZone: string, now: Date): 
   if (measure === 'average_age') {
     const average = found.reduce((sum, p) => sum + p.age, 0) / found.length;
     const scope = found.length + (found.length === 1 ? ' pet.' : ' pets.');
-    return answer('The average age is ' + ageText(Math.round(average * 10) / 10) + ', from ' + scope, found);
+    // Under a year the answer is in months, and a tenth of a year is more than a month.
+    const shown = average < 1 ? average : Math.round(average * 10) / 10;
+    return answer('The average age is ' + ageText(shown) + ', from ' + scope, found);
   }
 
   const rank = (p: Guest) => {
