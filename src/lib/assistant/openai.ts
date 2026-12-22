@@ -3,6 +3,7 @@ import 'server-only';
 import type { Facts } from './agent';
 import { AssistantUnavailable, maxOutputTokens, modelPrices, report, tokenCost, unavailable } from './budget';
 import { pawAgent } from './definition';
+import type { Message } from './history';
 import type { Draft } from './intent';
 import type { ToolDefinition, ToolRequest } from './tools';
 
@@ -56,15 +57,16 @@ export function openAI(charge: (cost: number) => void) {
     return result.output ?? [];
   }
 
-  // Choosing a tool needs only the current message. No saved values or chat history are sent.
+  // Choosing a tool sends the newest message and the earlier messages of the open chat, never other chats.
   async function interpret(
     message: string,
     tools: ToolDefinition[],
-    missing?: keyof Draft
+    missing?: keyof Draft,
+    history: Message[] = []
   ): Promise<ToolRequest> {
     const output = await respond(
       {
-        input: message,
+        input: [...history, { role: 'user', content: message }],
         instructions: pawAgent.instructions + ' ' + pawAgent.checkInContext(missing),
         tools: tools.map((definition) => ({ type: 'function', ...definition })),
         tool_choice: 'required',
@@ -83,9 +85,12 @@ export function openAI(charge: (cost: number) => void) {
 
   // Wording an answer sends the matched pets’ names, owners, ages, visit status and care notes.
   // This call has no tools, so text in a care note cannot trigger a change.
-  async function compose(question: string, facts: Facts): Promise<string> {
+  async function compose(question: string, facts: Facts, history: Message[] = []): Promise<string> {
     const output = await respond(
-      { input: JSON.stringify({ question, ...facts }), instructions: pawAgent.answerInstructions },
+      {
+        input: [...history, { role: 'user', content: JSON.stringify({ question, ...facts }) }],
+        instructions: pawAgent.answerInstructions,
+      },
       10000
     );
     return output

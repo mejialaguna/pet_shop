@@ -22,8 +22,9 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  Pet       Pet[]
-  chatTurns ChatTurn[]
+  Pet          Pet[]
+  chatTurns    ChatTurn[]
+  chatSessions ChatSession[]
 }
 
 model Pet {
@@ -71,18 +72,34 @@ model Activity {
   @@index([petId, createdAt])
 }
 
-model ChatTurn {
-  id        String   @id @default(cuid())
+// One chat with the assistant. Every chat except the open one is the archive.
+model ChatSession {
+  id        String     @id @default(cuid())
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  turns     ChatTurn[]
+
+  @@index([userId, updatedAt])
+}
+
+model ChatTurn {
+  id        String       @id @default(cuid())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
   prompt    String
   answer    String
   petIds    String[]
   proposal  Json?
-  status    String   @default("answered")
+  status    String       @default("answered")
+  sessionId String?
+  session   ChatSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+  @@index([sessionId, createdAt])
 }
 
 // Assistant spend per account and per hashed network address, in billionths of a US dollar.
