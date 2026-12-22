@@ -6,8 +6,8 @@ generator client {
 }
 
 datasource db {
-  provider  = "postgresql"
-  url  	    = env("DATABASE_URL")
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 model User {
@@ -20,7 +20,8 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  Pet Pet[]
+  Pet       Pet[]
+  chatTurns ChatTurn[]
 }
 
 model Pet {
@@ -35,6 +36,56 @@ model Pet {
   updatedAt DateTime @updatedAt
 
   // ** relationship with between this table and user table
-  user   User   @relation(fields: [userId], references: [id])
-  userId String
+  user     User       @relation(fields: [userId], references: [id])
+  userId   String
+  revision Int        @default(0)
+  visits   Visit[]
+  activity Activity[]
+
+  @@index([userId])
+}
+
+// A partial unique index in the migration permits one open visit per pet.
+model Visit {
+  id           String    @id @default(cuid())
+  petId        String
+  pet          Pet       @relation(fields: [petId], references: [id], onDelete: Cascade)
+  checkedInAt  DateTime  @default(now())
+  checkedOutAt DateTime?
+  imported     Boolean   @default(false)
+
+  @@index([petId, checkedInAt])
+}
+
+model Activity {
+  id          String   @id @default(cuid())
+  petId       String
+  pet         Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  source      String
+  description String
+  note        String?
+
+  @@index([petId, createdAt])
+}
+
+model ChatTurn {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  prompt    String
+  answer    String
+  petIds    String[]
+  proposal  Json?
+  status    String   @default("answered")
+
+  @@index([userId, createdAt])
+}
+
+// Assistant spend per account and per hashed network address, in billionths of a US dollar.
+model AssistantUsage {
+  id        String   @id
+  spent     Int
+  startedAt DateTime @default(now())
 }

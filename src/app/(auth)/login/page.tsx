@@ -1,11 +1,7 @@
-import { LoginForm } from './ui/LoginForm';
+import AuthForm from '../AuthForm';
 
-interface SearchParams {
-  searchParams: {
-    callbackUrl?: string;
-  };
-}
+export const metadata = { title: 'Log in' };
 
-export default function page({ searchParams }: SearchParams) {
-  return <LoginForm searchParams={searchParams} />;
+export default function Page({ searchParams }: { searchParams: { callbackUrl?: string } }) {
+  return <AuthForm callbackUrl={searchParams.callbackUrl} />;
 }

@@ -1,14 +1,30 @@
 DB_USER=postgres
 DB_NAME=shopWithMe
-DB_PASSWORD=123456JLML
+DB_PASSWORD=your-database-password
 
 # generate you own secret with the command bellow using bash
 # openssl rand -base64 32
 AUTH_SECRET=your-secret-key
 
-# ==== PayPal
-# https://developer.paypal.com/dashboard
-NEXT_PUBLIC_PAYPAL_CLIENT_ID=
+# Set both origins to the URL where PetCare runs.
+AUTH_URL=http://localhost:3000
+CANONICAL_URL=http://localhost:3000
+
+# Optional server-side chat. Set the mode to openai to enable API calls.
+PAW_ASSISTANT_MODE=local
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-6-luna
+# Needed only for another model. US dollars per million tokens, used for the $0.50 visitor cap.
+OPENAI_INPUT_PRICE=
+OPENAI_OUTPUT_PRICE=
+
+# Set to true to use the simulated checkout on a live demo. No Stripe keys are needed then.
+PETCARE_DEMO_CHECKOUT=
+
+# Lifetime checkout uses a one-time Stripe price.
+STRIPE_SECRET_KEY=
+STRIPE_PRICE_ID=
+STRIPE_WEBHOOK_SECRET=
 
 # This was inserted by `prisma init`:
 # Environment variables declared in this file are automatically made available to Prisma.

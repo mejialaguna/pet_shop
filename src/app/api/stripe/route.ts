@@ -1,43 +1,31 @@
+import Stripe from 'stripe';
+
 import prisma from '@/lib/prisma';
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
-
 export async function POST(request: Request) {
-  const body = await request.text();
+  const { STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET } = process.env;
   const signature = request.headers.get('stripe-signature');
+  if (!STRIPE_SECRET_KEY || !STRIPE_WEBHOOK_SECRET || !signature) return new Response(null, { status: 400 });
 
-  // verify webhook came from Stripe
-  let event;
+  const stripe = new Stripe(STRIPE_SECRET_KEY);
+  let event: Stripe.Event;
   try {
-    event = stripe.webhooks.constructEvent(
-      body,
-      signature,
-      process.env.STRIPE_WEBHOOK_SECRET
-    );
-  } catch (error) {
-    // eslint-disable-next-line no-console
-    console.log('Webhook verification failed', error);
-    return Response.json(null, { status: 400 });
+    event = stripe.webhooks.constructEvent(await request.text(), signature, STRIPE_WEBHOOK_SECRET);
+  } catch {
+    return new Response(null, { status: 400 });
   }
 
-  // fulfill order
-  switch (event.type) {
-    case 'checkout.session.completed':
+  if (
+    event.type === 'checkout.session.completed' ||
+    event.type === 'checkout.session.async_payment_succeeded'
+  ) {
+    const session = event.data.object;
+    if (session.payment_status === 'paid' && session.mode === 'payment' && session.customer_email) {
       await prisma.user.update({
-        where: {
-          email: event.data.object.customer_email,
-        },
-        data: {
-          hasAccess: true,
-        },
+        where: { email: session.customer_email, id: session.client_reference_id ?? undefined },
+        data: { hasAccess: true },
       });
-      break;
-    default:
-      // eslint-disable-next-line no-console
-      console.log(`Unhandled event type ${event.type}`);
+    }
   }
-
-  // return 200 OK
-  return Response.json(null, { status: 200 });
+  return new Response(null, { status: 200 });
 }

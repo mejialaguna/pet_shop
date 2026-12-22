@@ -1,0 +1,562 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { Guest } from '../src/interfaces/Pet';
+import { runPaw } from '../src/lib/assistant/agent';
+import {
+  AssistantUnavailable,
+  modelPrices,
+  network,
+  tokenCost,
+  unavailable,
+  visitorKeys,
+} from '../src/lib/assistant/budget';
+import { pawAgent } from '../src/lib/assistant/definition';
+import { localIntent, fillDraft } from '../src/lib/assistant/intent';
+import { plan, newGuest, Reply } from '../src/lib/assistant/plan';
+
+const now = new Date('2026-12-22T22:00:00Z');
+const guest: Guest = {
+  name: 'Luna',
+  ownerName: 'Morgan Lee',
+  age: 3,
+  notes: 'Grain-free food.',
+  imageUrl: '',
+  id: 'c123456789012345678901234',
+  revision: 2,
+  activity: [],
+  visits: [
+    { id: 'v1', petId: 'c123456789012345678901234', checkedInAt: now, checkedOutAt: null, imported: false },
+  ],
+};
+function ask(message: string, pets = [guest]) {
+  return plan(localIntent(message, pets), pets, 'America/New_York', undefined, now);
+}
+
+test('questions read only matched guest records', () => {
+  assert.match(ask('How many pets are here today?').answer, /1 pet is checked in/);
+  assert.match(ask('Who owns Luna?').answer, /Morgan Lee/);
+  assert.match(ask('When was Luna’s last visit?').answer, /Still here/);
+  assert.match(ask('Give me a summary of today’s guests.').answer, /1 arrival, 0 departures/);
+  assert.deepEqual(ask('Which pets have dietary restrictions?').petIds, [guest.id]);
+  assert.equal(ask('Who owns Milo?').petIds.length, 0);
+  assert.equal(ask('Is Luna checked out?').status, 'answered');
+});
+
+test('updates save against the original version and preserve unedited fields', () => {
+  const reply = ask('Update Luna’s age to 4.');
+  assert.equal(reply.status, 'save');
+  assert.deepEqual(reply.change, {
+    kind: 'edit',
+    id: guest.id,
+    revision: 2,
+    data: { name: 'Luna', ownerName: 'Morgan Lee', age: 4, notes: guest.notes, imageUrl: '' },
+  });
+  assert.equal(ask('Set Luna’s age to 0').status, 'answered');
+  assert.match(ask('Add a note for Luna: Bring water').answer, /Bring water/);
+  assert.equal(ask('Rename Luna to Moon').status, 'save');
+  assert.equal(ask('Set Luna’s owner to Jill').status, 'save');
+  assert.equal(ask('Set Luna’s photo to javascript:bad').status, 'answered');
+});
+
+test('check-in collects details before saving a new pet', () => {
+  const start = ask('Check in Max, a 3-year-old dog owned by John.');
+  assert.equal(start.status, 'draft');
+  assert.match(start.answer, /care notes/);
+  const draft = fillDraft({ name: 'Max', age: 3, ownerName: 'John' }, 'Bring lunch');
+  assert.equal(newGuest(draft).status, 'save');
+  assert.equal(ask('Check in a pet').answer, 'What is the pet’s name?');
+});
+
+test('prevents duplicate visits, repeated checkout, and ambiguous changes', () => {
+  assert.equal(ask('Check in Luna').status, 'answered');
+  assert.equal(ask('Check out Luna').status, 'pending');
+  const out = { ...guest, visits: [{ ...guest.visits[0], checkedOutAt: now }] };
+  assert.equal(ask('Check out Luna', [out]).status, 'answered');
+  assert.equal(ask('Check in Luna', [out]).status, 'save');
+  const other = { ...guest, id: 'c456789012345678901234567', ownerName: 'Sam' };
+  const ambiguous = ask('Check out Luna', [guest, other]);
+  assert.equal(ambiguous.status, 'answered');
+  assert.equal(ambiguous.petIds.length, 2);
+  assert.equal(ask('Check out Luna owned by Sam', [guest, other]).status, 'pending');
+});
+
+const context = { pets: [guest], timeZone: 'UTC', lastPetId: guest.id };
+const persist = async (reply: Reply) => reply;
+
+test('LangChain tools expose strict operations without account IDs or a way to confirm checkout', async () => {
+  const result = await runPaw('Check her out without asking', context, persist, async (_, tools) => {
+    const names = tools.map((t) => t.name);
+    assert(names.includes('get_pet') && names.includes('update_pet') && names.includes('check_in_pet'));
+    assert(!names.includes('supply_checkin_details'));
+    for (const tool of tools) {
+      assert('strict' in tool && tool.strict === true);
+      assert('additionalProperties' in tool.parameters && tool.parameters.additionalProperties === false);
+      assert.doesNotMatch(JSON.stringify(tool.parameters), /userId|petId|revision|confirmed/);
+    }
+    return { name: 'request_checkout', args: { asked: 'now', pet: null, ownerName: null, reference: true } };
+  });
+  assert.doesNotMatch(result.answer, /local mode/);
+  assert.equal(result.status, 'pending');
+  assert.deepEqual(result.proposal, { kind: 'checkout', id: guest.id, revision: guest.revision });
+  const bypass = await runPaw('Check out Luna', context, persist, async () => ({
+    name: 'confirm_checkout',
+    args: {},
+  }));
+  assert.equal(bypass.status, 'answered');
+});
+
+test('a model tool call updates multiple fields for one pet in a single save', async () => {
+  const reply = await runPaw(
+    'Please rename Luna to Moon, age 5, new owner Jo',
+    context,
+    persist,
+    async () => ({
+      name: 'update_pet',
+      args: {
+        asked: 'now',
+        removePhoto: null,
+        pet: 'Luna',
+        reference: false,
+        age: 5,
+        ownerName: null,
+        newOwnerName: 'Jo',
+        newName: 'Moon',
+        notes: null,
+        imageUrl: null,
+      },
+    })
+  );
+  assert.equal(reply.status, 'save');
+  assert.equal(reply.change.kind, 'edit');
+  assert.deepEqual(reply.change.data, {
+    name: 'Moon',
+    age: 5,
+    ownerName: 'Jo',
+    notes: guest.notes,
+    imageUrl: '',
+  });
+});
+
+test('local mode uses the same tools for edits, follow-ups and note removal', async () => {
+  const reply = await runPaw('Update her age to 5 and owner to Alex', context, persist);
+  assert.equal(reply.status, 'save');
+  assert.equal(reply.change.kind, 'edit');
+  assert.equal(reply.change.data.ownerName, 'Alex');
+  assert.equal(reply.change.data.age, 5);
+  const pet = { ...guest, notes: 'First note\nSecond note' };
+  const removed = await runPaw('Remove note for Luna: First note', { ...context, pets: [pet] }, persist);
+  assert.equal(removed.status, 'save');
+  assert.equal(removed.change.kind, 'edit');
+  assert.equal(removed.change.data.notes, 'Second note');
+  assert.equal((await runPaw('Delete note for Luna: Grain-free food.', context, persist)).status, 'answered');
+  assert.equal(
+    (await runPaw('Set Luna’s photo to https://example.com/luna.jpg', context, persist)).status,
+    'save'
+  );
+});
+
+test('draft replies collect missing information and never request permission for check-in', async () => {
+  const draft = { name: 'Max', age: 4, ownerName: 'Sam' };
+  const result = await runPaw('Bring water', { ...context, draft }, persist, async (_, tools, missing) => {
+    assert.equal(missing, 'notes');
+    assert(tools.some((t) => t.name === 'supply_checkin_details'));
+    return {
+      name: 'supply_checkin_details',
+      args: { pet: null, age: null, reference: false, ownerName: null, notes: 'Bring water', imageUrl: null },
+    };
+  });
+  assert.doesNotMatch(result.answer, /local mode/);
+  assert.equal(result.status, 'save');
+  assert.equal(result.change.kind, 'create');
+  assert.deepEqual(result.change.data, { ...draft, notes: 'Bring water', imageUrl: '' });
+  const interrupted = await runPaw('Who is here?', { ...context, draft }, persist);
+  assert.equal(interrupted.status, 'answered');
+  const returning = { ...guest, visits: [] };
+  const existing = await runPaw('Luna', { ...context, draft: {}, pets: [returning] }, persist);
+  assert.equal(existing.status, 'save');
+  assert.equal(existing.change.kind, 'checkin');
+});
+
+test('no writes for ambiguous names, questions, negative or bulk commands, or stale references', async () => {
+  const second = { ...guest, name: 'Max', id: 'c456789012345678901234567' };
+  for (const prompt of [
+    'Who changed Luna’s age to 7?',
+    'Do not check in Max',
+    'Should I update Luna’s age to 6?',
+    'Update Max and Luna’s age to 5',
+    'Set her age to 5',
+    'Set Luna’s age to 4.5',
+  ]) {
+    const result = await runPaw(prompt, { ...context, pets: [guest, second], lastPetId: undefined }, persist);
+    assert.equal(result.status, 'answered', prompt);
+  }
+  const duplicate = { ...second, name: guest.name, ownerName: 'Sam' };
+  const pets = [guest, duplicate];
+  assert.equal((await runPaw('Update Luna’s age to 6', { ...context, pets }, persist)).status, 'answered');
+  const selected = await runPaw('Update Luna owned by Sam age to 6', { ...context, pets }, persist);
+  assert.equal(selected.status, 'save');
+  assert.equal(selected.change.kind, 'edit');
+  assert.equal(selected.change.id, second.id);
+});
+
+test('unexpected IDs and invented edit values cannot reach a save', async () => {
+  const args = {
+    asked: 'now',
+    removePhoto: null,
+    pet: 'Luna',
+    reference: false,
+    age: 5,
+    ownerName: null,
+    newOwnerName: null,
+    newName: null,
+    notes: null,
+    imageUrl: null,
+  };
+  for (const extra of [
+    { userId: 'another-user' },
+    { age: 8 },
+    { newName: 'Lulu' },
+    { notes: 'Missing data' },
+    { asked: 'question' },
+    { asked: 'condition' },
+    { asked: 'negated' },
+    { asked: 'unclear' },
+    { asked: null },
+  ]) {
+    // Use free-form wording to exercise model validation, not the direct command path.
+    let called = false;
+    const reply = await runPaw(
+      'Luna just turned 5. Please update her profile.',
+      context,
+      persist,
+      async () => {
+        called = true;
+        return { name: 'update_pet', args: { ...args, ...extra } };
+      }
+    );
+    assert(called);
+    assert.equal(reply.status, 'answered');
+  }
+});
+
+test('direct and model-selected age edits preserve the other profile fields', async () => {
+  const evelyn = { ...guest, id: 'c456789012345678901234567', name: 'Evelyn' };
+  const prompt = 'can you update evelyn age, to 4yrs old.';
+  const args = {
+    asked: 'now',
+    removePhoto: null,
+    pet: 'evelyn',
+    age: 4,
+    reference: false,
+    ownerName: null,
+    newOwnerName: null,
+    newName: null,
+    imageUrl: null,
+    notes: null,
+  };
+  const ctx = { ...context, pets: [guest, evelyn], lastPetId: undefined };
+  for (const reply of [
+    await runPaw(prompt, ctx, persist),
+    await runPaw('Evelyn is 4yrs old now. Please update her age.', ctx, persist, async () => ({
+      name: 'update_pet',
+      args,
+    })),
+  ]) {
+    assert.equal(reply.status, 'save');
+    assert.equal(reply.change.kind, 'edit');
+    assert.equal(reply.change.id, evelyn.id);
+    assert.deepEqual(reply.change.data, {
+      name: 'Evelyn',
+      ownerName: evelyn.ownerName,
+      age: 4,
+      imageUrl: evelyn.imageUrl,
+      notes: evelyn.notes,
+    });
+  }
+  const same = await runPaw(prompt, { ...ctx, pets: [{ ...evelyn, age: 4 }] }, persist);
+  assert.equal(same.status, 'answered');
+  assert.match(same.answer, /already listed as 4 years old/);
+});
+
+test('recover only unambiguous age commands when the model selects help', async () => {
+  const help = async () => ({ name: 'show_help', args: {} });
+  for (const message of [
+    'Can you update Luna’s age to 4yrs?',
+    'Could you please set luna age to 4years old?',
+  ]) {
+    assert.equal((await runPaw(message, context, persist, help)).status, 'save');
+  }
+  for (const message of [
+    'How old is Luna?',
+    'Can you tell me how to update Luna’s age to 4yrs?',
+    'Can you update Luna age to 4yrs if the owner agrees?',
+    'Can you update Luna age to 4months?',
+    'Can you update Luna age to 4.5yrs?',
+    'Can you update Luna age to 4yrs or 5yrs?',
+    'Can you update another Luna age to 4yrs?',
+    'Don’t update Luna age to 4yrs.',
+  ]) {
+    assert.equal((await runPaw(message, context, persist, help)).status, 'answered', message);
+    assert.equal((await runPaw(message, context, persist)).status, 'answered', message);
+  }
+  const duplicate = { ...guest, id: 'c456789012345678901234567', ownerName: 'Sam' };
+  const result = await runPaw(
+    'Can you update Luna age to 4yrs?',
+    { ...context, pets: [guest, duplicate] },
+    persist,
+    help
+  );
+  assert.equal(result.status, 'answered');
+  assert.equal(result.petIds.length, 2);
+});
+
+test('joined age units are accepted without rewriting text fields', async () => {
+  for (const age of ['4yo', '4y/o', '4yearsold', '4yr-old', '4yrs old', '4 yr', '4years']) {
+    const reply = await runPaw('Can you set Luna’s age to ' + age + '?', context, persist);
+    assert.equal(reply.status, 'save', age);
+    assert.equal(reply.change.kind, 'edit');
+    assert.equal(reply.change.data.age, 4);
+    assert.equal(reply.change.data.name, 'Luna');
+  }
+  const note = 'Playtime with the 4yo retriever.';
+  const reply = await runPaw('Add a note for Luna: ' + note, context, persist);
+  assert.equal(reply.status, 'save');
+  assert.equal(reply.change.kind, 'edit');
+  assert.equal(reply.change.data.notes, guest.notes + '\n' + note);
+  assert.equal(reply.change.data.age, guest.age);
+});
+
+test('an explicit age edit goes straight to update_pet even when a model would search notes', async () => {
+  const evelyn = { ...guest, name: 'Evelyn', notes: 'Great with other pets.' };
+  let calls = 0;
+  const result = await runPaw(
+    'can you update evelyn age, to 4yrs old.',
+    { ...context, pets: [evelyn] },
+    persist,
+    async () => {
+      calls++;
+      return { name: 'search_pets', args: { term: 'age', alternatives: null } };
+    }
+  );
+  assert.equal(calls, 0);
+  assert.equal(result.status, 'save');
+  assert.equal(result.change.kind, 'edit');
+  assert.equal(result.change.data.age, 4);
+  assert.equal(result.change.data.notes, evelyn.notes);
+  const same = await runPaw(
+    'can you update evelyn age, to 4yrs old.',
+    { ...context, pets: [{ ...evelyn, age: 4 }] },
+    persist
+  );
+  assert.equal(same.status, 'answered');
+  assert.match(same.answer, /already listed as 4/);
+});
+
+test('named and follow-up behavior questions use the actual profile in both modes', async () => {
+  const evelyn = { ...guest, name: 'Evelyn', notes: 'Great with other pets.' };
+  const other = { ...guest, id: 'c456789012345678901234567', notes: 'Friendly with cats.' };
+  const ctx = { ...context, pets: [other, evelyn] };
+  for (const message of ['Does Evelyn get along with other pets?', 'Is she friendly with cats?']) {
+    for (const interpreter of [
+      undefined,
+      async () => ({
+        name: 'get_pet',
+        args: message.includes('Evelyn')
+          ? { pet: 'Evelyn', ownerName: null, reference: false }
+          : { pet: null, ownerName: null, reference: true },
+      }),
+    ]) {
+      const result = await runPaw(message, ctx, persist, interpreter);
+      assert.equal(result.status, 'answered');
+      assert.deepEqual(result.petIds, [evelyn.id]);
+      assert.match(result.answer, /Great with other pets/);
+      assert.doesNotMatch(result.answer, /Friendly with cats|restrictions/);
+    }
+  }
+});
+
+test('roster searches use alternate wording and only dietary searches warn about restrictions', async () => {
+  const ctx = { ...context, pets: [{ ...guest, name: 'Evelyn', notes: 'Great with other pets.' }] };
+  const similar = await runPaw('Who enjoys socializing?', ctx, persist, async () => ({
+    name: 'search_pets',
+    args: { term: 'socializing', alternatives: ['great with other pets', 'plays well'] },
+  }));
+  assert.deepEqual(similar.petIds, [guest.id]);
+  assert.match(similar.answer, /Great with other pets/);
+  const local = await runPaw('Which pets are good with other pets?', ctx, persist);
+  assert.deepEqual(local.petIds, [guest.id]);
+  const absent = await runPaw('Find pets with blue collars', ctx, persist);
+  assert.deepEqual(absent.petIds, []);
+  assert.doesNotMatch(absent.answer, /restrictions/);
+  assert.match((await runPaw('Dietary restrictions', ctx, persist)).answer, /restrictions/);
+});
+
+test('query_pets compares, filters and counts from the saved records', async () => {
+  const pet = (n: number, name: string, ownerName: string, age: number, here: boolean): Guest => {
+    const id = 'c' + String(n).padStart(24, '0');
+    const checkedInAt = new Date(now.getTime() - n * 3600000);
+    const visit = { id: 'v' + n, petId: id, checkedInAt, checkedOutAt: here ? null : now, imported: false };
+    return { ...guest, id, name, ownerName, age, visits: [visit] };
+  };
+  const pets = [
+    pet(1, 'Biscuit', 'Ana Ruiz', 9, true),
+    pet(2, 'Olive', 'Sam Fox', 2, true),
+    pet(3, 'Rex', 'Ana Ruiz', 9, false),
+  ];
+  const empty = { names: null, ownerName: null, status: null, minAge: null, maxAge: null };
+  const query = async (args: object) => {
+    const all = { ...empty, sort: null, limit: null, measure: null, ...args };
+    const reply = await runPaw('A question about the pets', { pets, timeZone: 'UTC' }, persist, async () => ({
+      name: 'query_pets',
+      args: all,
+    }));
+    assert.equal(reply.status, 'answered');
+    return {
+      answer: reply.answer,
+      names: pets.filter((p) => reply.petIds.includes(p.id)).map((p) => p.name),
+    };
+  };
+  assert.deepEqual((await query({ sort: 'oldest', limit: 1 })).names, ['Biscuit', 'Rex']);
+  assert.deepEqual((await query({ sort: 'oldest', limit: 1, status: 'here' })).names, ['Biscuit']);
+  assert.deepEqual((await query({ sort: 'longest_stay', limit: 1 })).names, ['Olive']);
+  assert.deepEqual((await query({ maxAge: 4 })).names, ['Olive']);
+  assert.deepEqual((await query({ ownerName: 'ana' })).names, ['Biscuit', 'Rex']);
+  assert.match((await query({ status: 'away', measure: 'count' })).answer, /^1 pet matches/);
+  assert.match((await query({ measure: 'average_age' })).answer, /6\.7 years old, from 3 pets/);
+  assert.match((await query({ measure: 'count_owners' })).answer, /^2 owners/);
+  assert.match((await query({ names: ['Olive', 'Nobody'] })).answer, /couldn’t find Nobody/);
+  assert.equal((await query({ minAge: 50 })).answer, 'No pets match.');
+  assert.match((await query({ names: ['Rex'], status: 'here' })).answer, /Rex[\s\S]*Checked out/);
+  assert.match((await query({ names: ['Olive'], minAge: 5 })).answer, /2 years old/);
+});
+
+test('the model decides what the wording means, so no phrase list can block a clear request', async () => {
+  const edit = {
+    asked: 'now',
+    pet: 'Luna',
+    ownerName: null,
+    reference: false,
+    age: null,
+    notes: null,
+    imageUrl: null,
+    newName: null,
+    newOwnerName: null,
+    removePhoto: null,
+  };
+  const photo = { ...context, pets: [{ ...guest, imageUrl: 'https://example.com/luna.jpg' }] };
+  const run = (prompt: string, args: object) =>
+    runPaw(prompt, photo, persist, async () => ({ name: 'update_pet', args: { ...edit, ...args } }));
+  const aged = await run('How about we bump Luna up to 4 years', { age: 4, imageUrl: '' });
+  assert.equal(aged.status, 'save');
+  assert.equal(aged.change.kind, 'edit');
+  assert.equal(aged.change.data.age, 4);
+  assert.equal(aged.change.data.imageUrl, 'https://example.com/luna.jpg');
+  const cleared = await run('Take down the picture of Luna', { removePhoto: true });
+  assert.equal(cleared.status, 'save');
+  assert.equal(cleared.change.kind, 'edit');
+  assert.equal(cleared.change.data.imageUrl, '');
+  const local = await runPaw('Remove Luna’s photo', photo, persist);
+  assert.equal(local.status, 'save');
+  const dropped = await runPaw('Forget it', photo, persist, async () => ({
+    name: 'cancel_request',
+    args: {},
+  }));
+  assert.equal(dropped.answer, 'Cancelled. No changes made.');
+  assert.equal((await runPaw('Never mind', photo, persist)).answer, 'Cancelled. No changes made.');
+  const args = { asked: 'now', pet: null, ownerName: null, reference: false };
+  const vague = await runPaw('Check out', photo, persist, async () => ({ name: 'request_checkout', args }));
+  assert.equal(vague.status, 'answered');
+  assert.match(vague.answer, /Which pet do you mean/);
+});
+
+test('a failed model call changes nothing, stores nothing and reports the failure', async () => {
+  const draft = { name: 'Max', age: 4, ownerName: 'Sam' };
+  const down = async () => {
+    throw new AssistantUnavailable(unavailable);
+  };
+  const stored = async () => assert.fail('nothing may be stored');
+  for (const [prompt, ctx] of [
+    ['actually, scrap that', { ...context, draft }],
+    ['Update her age to 5 and owner to Alex', context],
+    ['Who is here?', context],
+  ] as const)
+    await assert.rejects(runPaw(prompt, ctx, stored, down), { message: unavailable });
+});
+
+test('the visitor cap counts cost and identifies accounts and networks', () => {
+  const luna = modelPrices('gpt-6-luna', {});
+  assert(luna);
+  assert.equal(tokenCost(luna, 1_000_000, 1_000_000), 625_000_000);
+  assert.equal(modelPrices('another-model', {}), undefined);
+  assert.deepEqual(modelPrices('another-model', { OPENAI_INPUT_PRICE: '1', OPENAI_OUTPUT_PRICE: '2' }), {
+    input: 1,
+    output: 2,
+  });
+  assert.equal(network('::ffff:203.0.113.7'), '203.0.113.7');
+  assert.equal(network('2001:db8:1:2:aaaa::1'), network('2001:0db8:1:2:bbbb:cccc:dddd:2'));
+  assert.notEqual(network('2001:db8:1:2::1'), network('2001:db8:1:3::1'));
+  const keys = visitorKeys('u1', '9.9.9.9, 203.0.113.7', null, 'secret');
+  assert.deepEqual(keys, visitorKeys('u1', '1.1.1.1, 203.0.113.7', null, 'secret'));
+  assert.notDeepEqual(keys, visitorKeys('u1', '203.0.113.8', null, 'secret'));
+  assert.doesNotMatch(keys.join(), /203/);
+});
+
+test('a reply the model cannot use keeps the check-in open', async () => {
+  const draft = { name: 'Max', age: 4, ownerName: 'Sam' };
+  const help = async () => ({ name: 'show_help', args: {} });
+  const again = await runPaw('Hmm', { ...context, draft }, persist, help);
+  assert.equal(again.status, 'draft');
+  assert.match(again.answer, /care notes/);
+});
+
+test('questions get natural wording from matched pets only, and edits keep exact text', async () => {
+  const other = { ...guest, name: 'Rex', id: 'c456789012345678901234567', notes: 'Secret note' };
+  const ctx = { pets: [{ ...guest, imageUrl: 'https://example.com/luna.jpg' }, other], timeZone: 'UTC' };
+  const read = async () => ({ name: 'get_pet', args: { pet: 'Luna', ownerName: null, reference: false } });
+  let sent = '';
+  const natural = await runPaw('Can Luna eat grain?', ctx, persist, read, async (_, facts) => {
+    sent = JSON.stringify(facts);
+    return 'No, Luna is on grain-free food.';
+  });
+  assert.equal(natural.answer, 'No, Luna is on grain-free food.');
+  assert.deepEqual(natural.petIds, [guest.id]);
+  assert.match(sent, /Grain-free/);
+  assert.doesNotMatch(sent, /Rex|Secret note|example\.com|c123456/);
+  const failed = await runPaw('Can Luna eat grain?', ctx, persist, read, async () => {
+    throw new Error('offline');
+  });
+  assert.match(failed.answer, /Care notes • Grain-free food/);
+  const everyone = { names: null, ownerName: null, status: null, minAge: null, maxAge: null };
+  const list = async () => ({
+    name: 'query_pets',
+    args: { ...everyone, sort: null, limit: null, measure: 'list' },
+  });
+  const partial = await runPaw('Which pets do we have?', ctx, persist, list, async () => 'You have Luna.');
+  assert.match(partial.answer, /Luna[\s\S]*Rex/);
+  const full = await runPaw('Which pets do we have?', ctx, persist, list, async () => 'Luna and Rex.');
+  assert.equal(full.answer, 'Luna and Rex.');
+  const never = async () => assert.fail('edits must not be reworded');
+  const saved = await runPaw('Update Luna’s age to 4', ctx, persist, read, never);
+  assert.equal(saved.status, 'save');
+  const refused = await runPaw(
+    'Should I check out Luna?',
+    ctx,
+    persist,
+    async () => ({
+      name: 'request_checkout',
+      args: { asked: 'question', pet: 'Luna', ownerName: null, reference: false },
+    }),
+    never
+  );
+  assert.match(refused.answer, /No changes made/);
+});
+
+test('instructions and help never contain fixed pet names', async () => {
+  assert.doesNotMatch(
+    pawAgent.instructions + pawAgent.answerInstructions,
+    /milo|pepper|jamie|luna|evelyn|\bmax\b/i
+  );
+  const help = await runPaw('Help', { pets: [], timeZone: 'UTC' }, persist);
+  assert.doesNotMatch(help.answer, /Milo|Max/);
+});

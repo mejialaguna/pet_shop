@@ -62,7 +62,7 @@ export const signUpUser = async ({ name, email, password }: TSignup): Promise<Au
     }
     return {
       ok: false,
-      message: `something went wrong creating user, ${error}`,
+      message: 'Could not create your account. Please try again.',
     };
   }
 };

@@ -1,8 +1,16 @@
 'use client';
 
+import { FiLogOut } from 'react-icons/fi';
+
 import { Logout } from '@/actions/user/logout';
-import { Button } from '@/components/ui/button';
 
 export default function LogoutButton() {
-  return <Button onClick={async () => Logout()}>Sign out</Button>;
+  return (
+    <form action={Logout}>
+      <button className="btn bordered" type="submit">
+        <FiLogOut />
+        Log out
+      </button>
+    </form>
+  );
 }

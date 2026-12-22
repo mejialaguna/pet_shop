@@ -34,6 +34,8 @@ async function main() {
           imageUrl: pet.imageUrl,
           age: pet.age,
           notes: pet.notes,
+          visits: { create: {} },
+          activity: { create: { source: 'Seed', description: 'Checked in', note: pet.notes } },
           user: {
             connect: {
               id: owner.id, // Connect to the User by id
