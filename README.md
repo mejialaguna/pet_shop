@@ -77,4 +77,4 @@ If OpenAI is down, out of credit or rate limited, Paw says it is not available a
 
 Each visitor can use up to $0.50 of OpenAI calls in 24 hours. The `AssistantUsage` table counts spend for the account and for the network address, and either one can reach the cap. Signing out does not reset it. Addresses are stored as keyed hashes and removed after the 24 hours. The app reads the last `X-Forwarded-For` value, so run it behind a proxy that sets this header. The cap uses GPT-6 Luna prices. For another model, set `OPENAI_INPUT_PRICE` and `OPENAI_OUTPUT_PRICE` in US dollars per million tokens. Set a monthly limit in the OpenAI dashboard too, because the cap is per visitor and not for the whole site.
 
-Run `npm test` for assistant behavior tests.
+Run `npm test` to check types and run the assistant and sign-in tests. They need no database and make no OpenAI calls.
