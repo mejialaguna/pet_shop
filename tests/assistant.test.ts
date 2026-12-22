@@ -283,6 +283,7 @@ test('an answer that cannot be saved keeps the check-in and its details', async 
     ['2 years and a half', 2],
     ['2 and 1/2 years', 2],
     ['2 años y 6 meses', 2],
+    ['2 years and 3 years', 5],
     ['.5 years', 5],
     ['quite old', 9],
     ['0', 0],
@@ -412,6 +413,24 @@ test('fractions and months are saved in years and shown in plain words', async (
   ])
     assert.equal(localIntent('Check in Max, ' + said, []).age, 3, said);
   assert.equal(petFormSchema.shape.age.parse('2.555'), 2.56);
+  // A food amount or a diet after the age is not part of the age.
+  for (const [detail, age] of [
+    ['4 years old and half a cup of kibble twice a day', 4],
+    ['age 4 and a half cup of kibble', 4],
+    ['age 4 and 1/2 cup of kibble', 4],
+    ['he is 3 years old and 6 months on a grain free diet', 3],
+    ['3 years old and 6 months, naps', 3.5],
+  ] as const) {
+    const prompt = 'Check in Max, owned by Jo, ' + detail;
+    assert.equal(localIntent(prompt, []).age, age, detail);
+    const reply = await runPaw(prompt, context, persist, async () => ({
+      name: 'check_in_pet',
+      args: { ...args, asked: 'now', pet: 'Max', ownerName: 'Jo', notes: detail, age },
+    }));
+    assert.equal(reply.status, 'save', detail);
+    assert.equal(reply.change.kind, 'create');
+    assert.equal(reply.change.data.age, age);
+  }
   // The model can report a day exactly, which is under the smallest saved age.
   const newborn = await runPaw(
     '1 day',
@@ -457,6 +476,7 @@ test('a late correction fixes the detail and does not become the care note', asy
     ['owner Sam Fox', { ownerName: 'Sam Fox' }],
     ['owner is Sam Fox, age 4', { ownerName: 'Sam Fox', age: 4 }],
     ['The owner is Ana de la Cruz', { ownerName: 'Ana de la Cruz' }],
+    ['The owner is Will Smith', { ownerName: 'Will Smith' }],
     ['could you change the age to 4', { age: 4 }],
     ['Can you change the age to 4?', { age: 4 }],
     ['his name is Max and he is 4', { name: 'Max', age: 4 }],
@@ -480,6 +500,11 @@ test('a late correction fixes the detail and does not become the care note', asy
     'sorry, the owner is sam fox',
     'Owner will call at noon',
     'Name tag is loose',
+    'OWNER IS AWAY',
+    'OWNER WILL CALL',
+    'Owner Will Call',
+    'Owner Is Away',
+    'Owner name is on the bag',
     'Sorry, name tag missing',
     'Sorry, owner forgot the leash',
     'She is 2 days out of surgery',
@@ -503,6 +528,28 @@ test('a late correction fixes the detail and does not become the care note', asy
     ['owner is Sam Fox, notes: naps', { ownerName: 'Sam Fox', notes: 'naps' }],
   ] as const)
     assert.deepEqual(fillDraft({ name: 'Zed' }, prompt), { name: 'Zed', ...details });
+  // With no owner yet, a correction still renames the pet.
+  for (const prompt of ['Sorry, her name is Rex', 'change her name to Rex'])
+    assert.deepEqual(fillDraft({ name: 'Zed' }, prompt), { name: 'Rex' }, prompt);
+  assert.equal(fillDraft({ name: 'Max (Jr', ownerName: 'Kim' }, 'she is 4').age, 4);
+  const query = await say('she is 4?');
+  assert.equal(query.status, 'draft');
+  assert.deepEqual(query.proposal, draft);
+  // A returning pet uses its saved profile, so Paw must not claim a new age.
+  const rex = { ...guest, name: 'Rex', ownerName: 'Kim Ray', age: 9, visits: [] };
+  const back = await runPaw('her name is Rex, age is 4', { ...context, pets: [rex], draft }, persist);
+  assert.equal(back.status, 'save');
+  assert.equal(back.change.kind, 'checkin');
+  assert.doesNotMatch(back.answer, /is now/);
+  // A name that matches another owner’s pet keeps the open check-in.
+  const clash = await runPaw(
+    'her name is Luna',
+    { ...context, pets: [{ ...guest, visits: [] }], draft },
+    persist
+  );
+  assert.equal(clash.status, 'draft');
+  assert.deepEqual(clash.proposal, draft);
+  assert.match(clash.answer, /owner does not match[\s\S]*Check-in for Zed • What care notes/);
   // A request that names a saved pet changes that pet and not the arriving one.
   for (const prompt of ['Change owner of Luna to Sam', 'Could you update owner name of Luna to Sam']) {
     const other = await runPaw(prompt, { ...context, draft }, persist);

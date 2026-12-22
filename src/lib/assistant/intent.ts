@@ -189,6 +189,9 @@ export function localIntent(message: string, pets: Guest[]): Intent {
 }
 
 const particle = /^(?:de|del|la|van|von|der|den|di|da|bin|al)$/;
+// “The owner is on holiday” says what the owner does. “Will” can be a name, as in “the owner is Will Smith”.
+const status =
+  /^(?:a|the|my|not|no|on|at|in|out|off|here|there|away|late|busy|sick|ill|unavailable|coming|going|running|picking)\b/i;
 const capital = (word: string) => word[0] !== word[0].toLowerCase();
 
 // Read a reply that only corrects details, such as “sorry, she is 4” or “the owner is Sam Fox”.
@@ -225,9 +228,14 @@ function correction(message: string, draft: Draft): Draft | undefined {
         !isOwner && !draft.ownerName && !opened && !verb && !new RegExp(`^${who}`, 'i').test(part);
       // Another detail in the value means that this is not only a name.
       const mixed = /[,;:\d]|\b(?:age|notes?)\b|^(?:of|for)\b|\.\s/i;
+      if (status.test(value) || (!isLinked && /^(?:will|can|has|is|was|to)\b/i.test(value))) return;
       const names = value.split(/\s+/);
       if (names.length > 4 || mixed.test(value.replace(/^(?:dr|mrs?|ms)\.\s/i, ''))) return;
-      const written = names.some(capital) && names.every((word) => capital(word) || particle.test(word));
+      // In a message that is all capitals, a capital says nothing.
+      const written =
+        text !== text.toUpperCase() &&
+        names.some(capital) &&
+        names.every((word) => capital(word) || particle.test(word));
       if (!written && !(isLinked && (verb || answers || /owner.*name/i.test(field)))) return;
       fixes[isOwner || answers ? 'ownerName' : 'name'] = value;
       continue;

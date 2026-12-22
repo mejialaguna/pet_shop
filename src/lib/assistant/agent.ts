@@ -227,7 +227,12 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
   )
     return refuse('Which pet do you mean? Include their full name.');
   const reply = plan(intent, pets, timeZone, followUp && !draft ? lastPetId : undefined);
-  if (!continuing || !draft || (reply.status !== 'draft' && reply.status !== 'save')) return reply;
+  if (!continuing || !draft) return reply;
+  // A corrected name can match a saved pet that cannot be checked in. Keep the details typed so far.
+  if (reply.status === 'answered' && draft.name && intent.pet !== draft.name) return keepOpen(reply, draft);
+  // A returning pet keeps its saved profile, so no detail changed.
+  const kept = reply.status === 'draft' || (reply.status === 'save' && reply.change.kind === 'create');
+  if (!kept) return reply;
   // Show each corrected detail, so that a misread message is visible before the profile is saved.
   const { pet, ownerName, age } = intent;
   const changes = [
