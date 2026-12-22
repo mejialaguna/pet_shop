@@ -20,7 +20,7 @@ export default async function Page() {
         <dd>{user.email}</dd>
         <dt>PetCare plan</dt>
         <dd>
-          <FiCheckCircle /> {user.demoAccess ? 'Demo access until logout' : 'Lifetime access'}
+          <FiCheckCircle /> {user.demoAccess ? 'Demo access' : 'Lifetime access'}
         </dd>
       </dl>
       <LogoutButton />

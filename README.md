@@ -27,11 +27,11 @@ For a Docker setup, ensure the port is available and the connection settings mat
 
 With `npm run dev`, sign in to an account without lifetime access and open `/payment`. Choose **Continue to checkout** and select an approved or declined sample card. The $199.99 total is illustrative. The simulation never contacts Stripe or collects card details.
 
-An approved test payment unlocks your dashboard for this login session. Signing out clears demo access. The account’s paid status stays unchanged. Pet changes in the signed-in dashboard still use the configured database.
+An approved test payment unlocks the dashboard for this account, and the next login goes straight to it. The account’s paid status stays unchanged. Pet changes in the signed-in dashboard still use the configured database.
 
 Set `PETCARE_DEMO_CHECKOUT=false` and restart development to test a real Stripe integration with valid credentials.
 
-A live site uses Stripe unless you set `PETCARE_DEMO_CHECKOUT=true`. Set it only for a public demo, because every account then gets free access until logout. The Stripe variables are not needed in that case. Redeploy after you change it, because the value is fixed when the site is built.
+A live site uses Stripe unless you set `PETCARE_DEMO_CHECKOUT=true`. Set it only for a public demo, because every account can then get free access. Turning it off locks those accounts again until they pay. The Stripe variables are not needed in that case. Redeploy after you change it, because the value is fixed when the site is built.
 
 ## Visits and Paw Assistant
 

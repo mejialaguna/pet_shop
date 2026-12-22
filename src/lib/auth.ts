@@ -17,7 +17,8 @@ export const serverConfig: NextAuthConfig = {
         const { email, password } = parsed.data;
         const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
         if (!user || !(await bcrypt.compare(password, user.password))) return null;
-        return { id: user.id, name: user.name, email: user.email, hasAccess: user.hasAccess };
+        const { id, name, hasAccess, demoAccess } = user;
+        return { id, name, email: user.email, hasAccess, demoAccess };
       },
     }),
   ],
@@ -28,6 +29,7 @@ export const serverConfig: NextAuthConfig = {
         token.userId = user.id!;
         token.email = user.email!;
         token.hasAccess = user.hasAccess;
+        token.demoAccess = user.demoAccess;
       }
       if (trigger === 'update') {
         const account = await prisma.user.findUnique({
@@ -36,6 +38,8 @@ export const serverConfig: NextAuthConfig = {
         });
         token.hasAccess = account?.hasAccess ?? false;
         if (demoCheckoutEnabled && account && session?.demoCheckout === 'approved') {
+          // Saved on the account, so the next login does not ask for the demo checkout again.
+          await prisma.user.update({ where: { id: token.userId }, data: { demoAccess: true } });
           token.demoAccess = true;
         }
       }

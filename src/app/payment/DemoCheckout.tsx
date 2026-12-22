@@ -93,7 +93,7 @@ export default function DemoCheckout({ email, name }: { email: string; name: str
               <h2 ref={confirmation} tabIndex={-1}>
                 Demo payment successful
               </h2>
-              <p>No money was charged. You have dashboard access until you log out.</p>
+              <p>No money was charged. Your account now has dashboard access.</p>
               <a className="pay-button" href="/app/dashboard">
                 Open dashboard <FiArrowRight />
               </a>
