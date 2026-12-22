@@ -7,6 +7,7 @@ import { PiPawPrintFill } from 'react-icons/pi';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Toaster } from '@/components/ui/toaster';
 import { Guest, PetActions, PetHistory } from '@/interfaces/Pet';
+import { ageText } from '@/lib/age';
 import { isHere, recentHistory } from '@/lib/pets';
 
 import Avatar from './Avatar';
@@ -204,8 +205,7 @@ export default function Dashboard({
               <div>
                 <h2>{active.name}</h2>
                 <p>
-                  {active.age} {active.age === 1 ? 'year' : 'years'} old ·{' '}
-                  {isHere(active) ? 'Checked in' : 'Checked out'}
+                  {ageText(active.age)} · {isHere(active) ? 'Checked in' : 'Checked out'}
                 </p>
               </div>
               <PetDialog mode="edit" pet={active} {...actions} onSuccess={focus} />

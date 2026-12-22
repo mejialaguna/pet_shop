@@ -1,4 +1,5 @@
-import type { Guest } from '../../interfaces/Pet';
+import type { Guest, PetEssentials } from '../../interfaces/Pet';
+import { ageText } from '../age';
 import { changedFields, changeSchema, Change, isHere, labels, petData } from '../pets';
 import { Draft, Intent, mentioned } from './intent';
 
@@ -28,7 +29,7 @@ export function newGuest(data: Draft): Reply {
     : !data.ownerName
       ? 'Who is the owner?'
       : !data.age
-        ? 'How old is the pet in whole years?'
+        ? 'How old is the pet?'
         : !data.notes
           ? 'What care notes should I add?'
           : null;
@@ -46,12 +47,11 @@ export function newGuest(data: Draft): Reply {
 
 // The model chooses the filters. The records and the arithmetic stay on the server.
 function queryPets(intent: Intent, pets: Guest[], timeZone: string, now: Date): Reply {
-  const { status, minAge, maxAge, sort, limit, measure = 'list' } = intent;
+  const { status, minAge, maxAge, olderThan, youngerThan, sort, limit, measure = 'list' } = intent;
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
   const day = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone });
   const stamp = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone });
   const today = (date: Date | null) => !!date && day.format(date) === day.format(now);
-  const years = (age: number) => age + (age === 1 ? ' year' : ' years') + ' old';
   const arrival = (p: Guest) => p.visits.find((v) => !v.checkedOutAt)?.checkedInAt;
   const names = intent.names ?? [];
   const unknown = names.filter((name) => !pets.some((p) => same(p.name, name)));
@@ -66,6 +66,8 @@ function queryPets(intent: Intent, pets: Guest[], timeZone: string, now: Date): 
       (!owner || (fullOwner ? same(p.ownerName, owner) : mentioned(p.ownerName, owner))) &&
       (minAge === undefined || p.age >= minAge) &&
       (maxAge === undefined || p.age <= maxAge) &&
+      (olderThan === undefined || p.age > olderThan) &&
+      (youngerThan === undefined || p.age < youngerThan) &&
       (status !== 'here' || isHere(p)) &&
       (status !== 'away' || !isHere(p)) &&
       (status !== 'arrived_today' || p.visits.some((v) => today(v.checkedInAt))) &&
@@ -80,7 +82,7 @@ function queryPets(intent: Intent, pets: Guest[], timeZone: string, now: Date): 
   if (measure === 'average_age') {
     const average = found.reduce((sum, p) => sum + p.age, 0) / found.length;
     const scope = found.length + (found.length === 1 ? ' pet.' : ' pets.');
-    return answer('The average age is ' + years(Math.round(average * 10) / 10) + ', from ' + scope, found);
+    return answer('The average age is ' + ageText(Math.round(average * 10) / 10) + ', from ' + scope, found);
   }
 
   const rank = (p: Guest) => {
@@ -110,7 +112,7 @@ function queryPets(intent: Intent, pets: Guest[], timeZone: string, now: Date): 
   const lines = shown.map((p) => {
     const since = arrival(p);
     const visit = since ? 'Here since ' + stamp.format(since) : 'Checked out';
-    return p.name + ' (' + p.ownerName + ') • ' + years(p.age) + ' • ' + visit;
+    return p.name + ' (' + p.ownerName + ') • ' + ageText(p.age) + ' • ' + visit;
   });
   return answer([heading, ...lines].join('\n'), shown);
 }
@@ -210,10 +212,8 @@ export function plan(
     return answer(
       who +
         ' • ' +
-        pet.age +
-        ' ' +
-        (pet.age === 1 ? 'year' : 'years') +
-        ' old\n' +
+        ageText(pet.age) +
+        '\n' +
         (isHere(pet) ? 'Checked in' : 'Checked out') +
         '\nCare notes • ' +
         pet.notes +
@@ -275,8 +275,10 @@ export function plan(
   if (edit.data.kind !== 'edit') return answer('Invalid edit.');
   const updated = edit.data.data;
   const diff = changedFields(pet, updated);
-  if (!diff.length && age === pet.age && action === 'edit')
-    return answer(who + ' is already listed as ' + age + (age === 1 ? ' year old.' : ' years old.'), [pet]);
+  const show = (data: PetEssentials, key: keyof PetEssentials) =>
+    key === 'age' ? ageText(data.age) : data[key] || 'None';
+  if (!diff.length && age !== undefined && action === 'edit')
+    return answer(who + ' is already listed as ' + ageText(pet.age) + '.', [pet]);
   if (!diff.length)
     return answer(
       'Nothing changed. Try “Set ' +
@@ -291,7 +293,7 @@ export function plan(
       'Updated ' +
         who +
         '.\n' +
-        diff.map((k) => labels[k] + ' • ' + (pet[k] || 'None') + ' → ' + (updated[k] || 'None')).join('\n'),
+        diff.map((k) => labels[k] + ' • ' + show(pet, k) + ' → ' + show(updated, k)).join('\n'),
       [pet]
     ),
     status: 'save',

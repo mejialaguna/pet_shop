@@ -21,10 +21,21 @@ const catalog: Record<Intent['action'], [string, string, readonly Field[]]> = {
     'query_pets',
     'Filter, compare, sort, count or average pets by age, owner, visit status or length of stay. ' +
       'All filters combine. For who came in or left today use status arrived_today or left_today. ' +
-      'minAge and maxAge are inclusive, so “older than 4” is minAge 5. ' +
+      'Ages can be fractions. “Older than 4” is olderThan 4, “at least 4” is minAge 4, “under 1” is youngerThan 1. ' +
       'names limits the result to those pets. To compare ages of named pets, also set sort to oldest. ownerName lists one owner’s pets. ' +
       'For “the oldest” or “the longest” set sort and limit 1. measure defaults to list.',
-    ['names', 'ownerName', 'status', 'minAge', 'maxAge', 'sort', 'limit', 'measure'],
+    [
+      'names',
+      'ownerName',
+      'status',
+      'minAge',
+      'maxAge',
+      'olderThan',
+      'youngerThan',
+      'sort',
+      'limit',
+      'measure',
+    ],
   ],
   profile: ['get_pet', 'Read one pet’s profile, care notes, behavior and visit status.', target],
   history: ['get_pet_history', 'Look up recent visits and prior care notes.', target],

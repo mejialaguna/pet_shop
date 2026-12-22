@@ -41,7 +41,7 @@ export const intentSchema = z.object({
   age: z
     .number()
     .describe(
-      'Years exactly as said, with any fraction: three and a half is 3.5 and 18 months is 1.5. Never round'
+      'Years exactly as said, with any fraction: three and a half is 3.5 18 months is 1.5 and 10 weeks is 0.19. Never round to whole years'
     )
     .optional(),
   newName: z.string().max(100).optional(),
@@ -52,8 +52,10 @@ export const intentSchema = z.object({
   alternatives: z.array(z.string().trim().min(1).max(100)).max(5).optional(),
   names: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
   status: z.enum(['here', 'away', 'arrived_today', 'left_today']).optional(),
-  minAge: z.number().int().optional(),
-  maxAge: z.number().int().optional(),
+  minAge: z.number().optional(),
+  maxAge: z.number().optional(),
+  olderThan: z.number().optional(),
+  youngerThan: z.number().optional(),
   sort: z.enum(['oldest', 'youngest', 'longest_stay', 'newest_arrival', 'name']).optional(),
   limit: z.number().int().optional(),
   measure: z.enum(['list', 'count', 'average_age', 'count_owners']).optional(),
@@ -84,7 +86,7 @@ export function normalizeAgeUnits(text: string) {
 // Only recover a missed command when the entire message specifies a named pet and an age in years.
 export function directAgeEdit(message: string, pets: Guest[]): Intent | undefined {
   const match = normalizeAgeUnits(commandText(message)).match(
-    /^(?:update|change|set|edit)\s+(.+?)(?:['’]s)?\s+age\b\s*,?\s*(?:to\s+|[:=]\s*)?(\d+)(?: years old)?$/i
+    /^(?:update|change|set|edit)\s+(.+?)(?:['’]s)?\s+age\b\s*,?\s*(?:to\s+|[:=]\s*)?(\d+(?:\.\d+)?)(?: years old)?$/i
   );
   if (!match) return;
   const pet = pets.find((p) => p.name.toLowerCase() === match[1].toLowerCase());
@@ -106,8 +108,8 @@ export function localIntent(message: string, pets: Guest[]): Intent {
   )?.[1];
   const ageText = normalizeAgeUnits(text);
   const age =
-    ageText.match(/\b(?:age(?:d)?|turns?)\s*(?:is|to|:|=)?\s*(\d+)\b(?!\.\d| months?)/i)?.[1] ??
-    ageText.match(/(?:^|[ ,])(\d+) years old\b/i)?.[1];
+    ageText.match(/\b(?:age(?:d)?|turns?)\s*(?:is|to|:|=)?\s*(\d+(?:\.\d+)?)\b(?!\.\d| months?)/i)?.[1] ??
+    ageText.match(/(?:^|[ ,])(\d+(?:\.\d+)?) years old\b/i)?.[1];
   const notes = message.match(/(?:^|[,; ]+)(?:care )?notes?\s*(?:is|are|:|=|to)\s*(.+)$/i)?.[1]?.trim();
   const target = { pet: name, ownerName };
   if (command) {
@@ -134,7 +136,7 @@ export function localIntent(message: string, pets: Guest[]): Intent {
       } else if (/\bowner\b/i.test(field)) change.newOwnerName = value;
       else if (/\b(?:name|rename)\b/i.test(field)) change.newName = value;
       else if (/\bage\b/i.test(field)) {
-        const years = value ? normalizeAgeUnits(value).match(/^(\d+)(?: years old)?$/i)?.[1] : age;
+        const years = value ? normalizeAgeUnits(value).match(/^(\d+(?:\.\d+)?)(?: years old)?$/i)?.[1] : age;
         if (years) change.age = Number(years);
       }
     }
@@ -200,7 +202,7 @@ export function fillDraft(draft: Draft, message: string): Draft {
   if (info.notes) next.notes = info.notes;
   if (!info.ownerName && !info.age && !info.notes) {
     if (!draft.ownerName) next.ownerName = clean(message);
-    else if (!draft.age) next.age = Number(message.match(/^\d+$/)?.[0]) || undefined;
+    else if (!draft.age) next.age = Number(message.match(/^\d+(?:\.\d+)?$/)?.[0]) || undefined;
     else next.notes = message.trim();
   }
   return next;

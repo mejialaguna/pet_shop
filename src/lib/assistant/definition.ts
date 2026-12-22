@@ -63,6 +63,7 @@ export const pawAgent = {
           '. First decide if the user wants to stop, in any wording, such as dropping it, changing their mind or not bothering. ' +
           'If so use cancel_request, never notes. ' +
           'Otherwise treat the message as the answer and use supply_checkin_details, even if it reads like a command about the pet. ' +
+          'If the message only gives or corrects a name, owner or age, fill that field and leave notes null. ' +
           'For notes, copy the whole message. Words such as him or her mean the arriving pet. ' +
           'Use another tool only if the user asks a question or names a different pet.'
       : 'No check-in is in progress.';

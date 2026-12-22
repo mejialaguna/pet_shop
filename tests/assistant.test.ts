@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { Guest } from '../src/interfaces/Pet';
+import { ageText } from '../src/lib/age';
 import { runPaw } from '../src/lib/assistant/agent';
 import {
   AssistantUnavailable,
@@ -188,7 +189,7 @@ test('no writes for ambiguous names, questions, negative or bulk commands, or st
     'Should I update Luna’s age to 6?',
     'Update Max and Luna’s age to 5',
     'Set her age to 5',
-    'Set Luna’s age to 4.5',
+    'Set Luna’s age to 0',
   ]) {
     const result = await runPaw(prompt, { ...context, pets: [guest, second], lastPetId: undefined }, persist);
     assert.equal(result.status, 'answered', prompt);
@@ -272,18 +273,18 @@ test('an answer that cannot be saved keeps the check-in and its details', async 
       name: 'supply_checkin_details',
       args: { ...args, age },
     }));
+  // The model may not round, and an age needs a number the user gave.
   for (const [prompt, age] of [
-    ['3.5 yrs old', 3.5],
     ['3.5 yrs old', 3],
-    ['three and a half', 3.5],
-    ['6 months', 0.5],
+    ['18 months', 18],
+    ['quite old', 9],
+    ['0', 0],
   ] as const) {
     const reply = await say(prompt, age);
     assert.equal(reply.status, 'draft', prompt);
     assert.deepEqual(reply.proposal, draft);
-    assert.match(reply.answer, /Check-in for Zed • How old is the pet in whole years/);
+    assert.match(reply.answer, /Check-in for Zed • How old is the pet\?/);
   }
-  assert.match((await say('3.5 yrs old', 3.5)).answer, /only save an age in whole years/);
   const next = await say('3 yrs old', 3);
   assert.equal(next.status, 'draft');
   assert.deepEqual(next.proposal, { ...draft, age: 3, notes: undefined, imageUrl: '' });
@@ -331,6 +332,47 @@ test('the open chat is sent, and a change can use only what the user typed or th
   const long = Array.from({ length: 50 }, (_, i) => turn('q' + i, 'x'.repeat(1000)));
   const kept = toMessages(long);
   assert(kept.length <= 24 && kept.at(-2)?.content === 'q49' && kept[0].role === 'user');
+});
+
+test('fractions and months are saved in years and shown in plain words', async () => {
+  const args = { pet: null, reference: false, ownerName: null, notes: null, imageUrl: null };
+  for (const [prompt, age] of [
+    ['2.5 yrs old', 2.5],
+    ['2,5', 2.5],
+    ['two and a half', 2.5],
+    ['2 1/2 years', 2.5],
+    ['2 years and a half', 2.5],
+    ['a year and a half', 1.5],
+    ['half a year', 0.5],
+    ['6 months', 0.5],
+    ['18mo', 1.5],
+    ['7 months old', 0.58],
+    ['1 year and 7 months', 1.58],
+    ['10 weeks', 0.19],
+  ] as const) {
+    const draft = { name: 'Zed', ownerName: 'Kim Ray', notes: 'Naps' };
+    const reply = await runPaw(prompt, { ...context, draft }, persist, async () => ({
+      name: 'supply_checkin_details',
+      args: { ...args, age },
+    }));
+    assert.equal(reply.status, 'save', prompt);
+    assert.equal(reply.change.kind, 'create');
+    assert.equal(reply.change.data.age, age);
+  }
+  const edit = await runPaw('Set Luna’s age to 4.5yrs', context, persist);
+  assert.equal(edit.status, 'save');
+  assert.match(edit.answer, /Age • 3 years old → 4\.5 years old/);
+  const shown = [1, 2.5, 0.5, 0.08, 0.58, 1.58, 1.99, 0.99].map(ageText);
+  assert.deepEqual(shown, [
+    '1 year old',
+    '2.5 years old',
+    '6 months old',
+    '1 month old',
+    '7 months old',
+    '1 year, 7 months old',
+    '2 years old',
+    '1 year old',
+  ]);
 });
 
 test('a care note that is too long names the limit and keeps the check-in open', async () => {
@@ -400,7 +442,6 @@ test('recover only unambiguous age commands when the model selects help', async 
     'Can you tell me how to update Luna’s age to 4yrs?',
     'Can you update Luna age to 4yrs if the owner agrees?',
     'Can you update Luna age to 4months?',
-    'Can you update Luna age to 4.5yrs?',
     'Can you update Luna age to 4yrs or 5yrs?',
     'Can you update another Luna age to 4yrs?',
     'Don’t update Luna age to 4yrs.',
@@ -512,7 +553,8 @@ test('query_pets compares, filters and counts from the saved records', async () 
     pet(2, 'Olive', 'Sam Fox', 2, true),
     pet(3, 'Rex', 'Ana Ruiz', 9, false),
   ];
-  const empty = { names: null, ownerName: null, status: null, minAge: null, maxAge: null };
+  const ages = { minAge: null, maxAge: null, olderThan: null, youngerThan: null };
+  const empty = { names: null, ownerName: null, status: null, ...ages };
   const query = async (args: object) => {
     const all = { ...empty, sort: null, limit: null, measure: null, ...args };
     const reply = await runPaw('A question about the pets', { pets, timeZone: 'UTC' }, persist, async () => ({
@@ -529,6 +571,8 @@ test('query_pets compares, filters and counts from the saved records', async () 
   assert.deepEqual((await query({ sort: 'oldest', limit: 1, status: 'here' })).names, ['Biscuit']);
   assert.deepEqual((await query({ sort: 'longest_stay', limit: 1 })).names, ['Olive']);
   assert.deepEqual((await query({ maxAge: 4 })).names, ['Olive']);
+  assert.deepEqual((await query({ olderThan: 2 })).names, ['Biscuit', 'Rex']);
+  assert.deepEqual((await query({ youngerThan: 9 })).names, ['Olive']);
   assert.deepEqual((await query({ ownerName: 'ana' })).names, ['Biscuit', 'Rex']);
   assert.match((await query({ status: 'away', measure: 'count' })).answer, /^1 pet matches/);
   assert.match((await query({ measure: 'average_age' })).answer, /6\.7 years old, from 3 pets/);
@@ -635,7 +679,8 @@ test('questions get natural wording from matched pets only, and edits keep exact
     throw new Error('offline');
   });
   assert.match(failed.answer, /Care notes • Grain-free food/);
-  const everyone = { names: null, ownerName: null, status: null, minAge: null, maxAge: null };
+  const ages = { minAge: null, maxAge: null, olderThan: null, youngerThan: null };
+  const everyone = { names: null, ownerName: null, status: null, ...ages };
   const list = async () => ({
     name: 'query_pets',
     args: { ...everyone, sort: null, limit: null, measure: 'list' },

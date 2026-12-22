@@ -1,19 +1,11 @@
 import type { ZodIssue } from 'zod';
 
 import { chatFacts, Message, PastTurn, toMessages } from './history';
-import {
-  Draft,
-  Intent,
-  directAgeEdit,
-  localFollowUp,
-  localRefusal,
-  localRequest,
-  mentioned,
-  normalizeAgeUnits,
-} from './intent';
+import { Draft, Intent, directAgeEdit, localFollowUp, localRefusal, localRequest, mentioned } from './intent';
 import { newGuest, plan, Reply } from './plan';
 import { createPawTools, ToolDefinition, ToolRequest } from './tools';
 import type { Guest } from '../../interfaces/Pet';
+import { ageText, statesAge } from '../age';
 import { isHere } from '../pets';
 
 type Context = {
@@ -35,7 +27,7 @@ type Interpreter = (
 export type Facts = {
   lookup: Intent;
   result: string;
-  pets: { name: string; owner: string; age: number; status: string; careNotes: string }[];
+  pets: { name: string; owner: string; age: string; status: string; careNotes: string }[];
 };
 type Composer = (message: string, facts: Facts, history?: Message[]) => Promise<string>;
 
@@ -72,15 +64,6 @@ function invalid(issue: ZodIssue | undefined, draft?: Draft): Reply {
   return keepOpen(noChange(answer), draft);
 }
 
-function includesAge(prompt: string, age: number) {
-  const words =
-    'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen ' +
-    'sixteen seventeen eighteen nineteen twenty';
-  const word = words.split(' ')[age];
-  const years = normalizeAgeUnits(prompt).replace(/\b\d+\.\d+|\b\d+\s*(?:months?|mos?)\b/gi, '');
-  return mentioned(years, String(age)) || (word && mentioned(years, word));
-}
-
 // The interpreter supplies fields only. IDs and revisions always come from the signed-in account.
 export async function runPaw<T>(
   prompt: string,
@@ -108,7 +91,7 @@ export async function runPaw<T>(
               pets: matched.map((p) => ({
                 name: p.name,
                 owner: p.ownerName,
-                age: p.age,
+                age: ageText(p.age),
                 status: isHere(p) ? 'checked in' : 'checked out',
                 careNotes: p.notes,
               })),
@@ -203,8 +186,8 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
   if (writing) {
     if (intent.pet && !(continuing && intent.pet === draft?.name) && !knowsPet(intent.pet))
       return refuse('Please include the pet’s full name in your request.');
-    if (intent.age !== undefined && (!Number.isInteger(intent.age) || intent.age < 1))
-      return refuse('I can only save an age in whole years, starting at 1. No changes made.');
+    if (intent.age !== undefined && !(intent.age >= 0.01))
+      return refuse('Please give an age above zero, such as 2.5 years or 6 months. No changes made.');
     // Never let model-supplied values overwrite a profile unless the user supplied them.
     const prior = continuing ? draft : undefined;
     const plain = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -220,7 +203,7 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
       (intent.imageUrl !== prior?.imageUrl && !supplied(intent.imageUrl)) ||
       (intent.age !== undefined &&
         intent.age !== prior?.age &&
-        !said.some((text) => includesAge(text, intent.age!)))
+        !said.some((text) => statesAge(text, intent.age!)))
     )
       return refuse(
         'I couldn’t match the proposed values to your message. Please include the exact changes.'

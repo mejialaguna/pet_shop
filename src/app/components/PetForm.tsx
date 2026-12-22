@@ -29,7 +29,14 @@ export default function PetForm({ pet, pending, onSave }: Props) {
         </label>
         <label>
           Age (years)
-          <input type="number" min="1" {...register('age')} placeholder="3" />
+          <input
+            type="number"
+            min="0.01"
+            step="any"
+            inputMode="decimal"
+            {...register('age')}
+            placeholder="2.5"
+          />
           {errors.age && <small role="alert">{errors.age.message}</small>}
         </label>
       </div>

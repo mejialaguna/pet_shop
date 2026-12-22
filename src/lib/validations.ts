@@ -13,9 +13,9 @@ export const petFormSchema = z.object({
     ),
   age: z.coerce
     .number({ invalid_type_error: 'Enter an age in years.' })
-    .int('Enter age in whole years.')
-    .positive('Enter an age of at least one year.')
-    .max(99999),
+    .min(0.01, 'Enter an age above zero.')
+    .max(99999)
+    .transform((age) => Math.round(age * 100) / 100),
   notes: z.string().trim().min(1, 'Add a care note.').max(1000),
 });
 
