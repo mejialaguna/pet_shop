@@ -416,10 +416,15 @@ test('fractions and months are saved in years and shown in plain words', async (
   // A food amount or a diet after the age is not part of the age.
   for (const [detail, age] of [
     ['4 years old and half a cup of kibble twice a day', 4],
+    ['4 years old and half blind', 4],
+    ['4 years old and half poodle', 4],
+    ['a 4 year old and a half sister Bella', 4],
     ['age 4 and a half cup of kibble', 4],
     ['age 4 and 1/2 cup of kibble', 4],
     ['he is 3 years old and 6 months on a grain free diet', 3],
     ['3 years old and 6 months, naps', 3.5],
+    ['4.5 yrs, 6 months on a diet', 4.5],
+    ['1 year, 7 months, naps', 1.58],
   ] as const) {
     const prompt = 'Check in Max, owned by Jo, ' + detail;
     assert.equal(localIntent(prompt, []).age, age, detail);
@@ -431,6 +436,24 @@ test('fractions and months are saved in years and shown in plain words', async (
     assert.equal(reply.change.kind, 'create');
     assert.equal(reply.change.data.age, age);
   }
+  // Without a comma, the owner or the notes still end the age, so a rounded age is refused.
+  for (const [detail, age] of [
+    ['4 and a half his owner is Jo, notes: naps', 4.5],
+    ['4 1/2 his owner is Jo, notes: naps', 4.5],
+    ['2 and a half the owner is Jo, notes: naps', 2.5],
+    ['3 years old and 6 months his owner is Jo, notes: naps', 3.5],
+  ] as const)
+    for (const reported of [age, Math.floor(age)]) {
+      const reply = await runPaw('Check in Max ' + detail, context, persist, async () => ({
+        name: 'check_in_pet',
+        args: { ...args, asked: 'now', pet: 'Max', ownerName: 'Jo', notes: 'naps', age: reported },
+      }));
+      assert.equal(reply.status, reported === age ? 'save' : 'answered', detail);
+    }
+  // Separate amounts are not added.
+  assert.equal(localIntent('Check in Max, 3 years. 6 months with us', []).age, 3);
+  assert.notEqual(fillDraft({ name: 'Zed', ownerName: 'Kim Ray' }, '2 and 3 years').age, 5);
+  assert.equal(fillDraft({ name: 'Zed', ownerName: 'Kim Ray' }, '4 6 months').age, undefined);
   // The model can report a day exactly, which is under the smallest saved age.
   const newborn = await runPaw(
     '1 day',
@@ -477,6 +500,7 @@ test('a late correction fixes the detail and does not become the care note', asy
     ['owner is Sam Fox, age 4', { ownerName: 'Sam Fox', age: 4 }],
     ['The owner is Ana de la Cruz', { ownerName: 'Ana de la Cruz' }],
     ['The owner is Will Smith', { ownerName: 'Will Smith' }],
+    ['the owner is Dr. Sam Fox', { ownerName: 'Dr. Sam Fox' }],
     ['could you change the age to 4', { age: 4 }],
     ['Can you change the age to 4?', { age: 4 }],
     ['his name is Max and he is 4', { name: 'Max', age: 4 }],
@@ -505,6 +529,9 @@ test('a late correction fixes the detail and does not become the care note', asy
     'Owner Will Call',
     'Owner Is Away',
     'Owner name is on the bag',
+    'The owner’s name is misspelled',
+    'owner name is missing',
+    'OWNER IS DIABETIC',
     'Sorry, name tag missing',
     'Sorry, owner forgot the leash',
     'She is 2 days out of surgery',
@@ -529,9 +556,18 @@ test('a late correction fixes the detail and does not become the care note', asy
   ] as const)
     assert.deepEqual(fillDraft({ name: 'Zed' }, prompt), { name: 'Zed', ...details });
   // With no owner yet, a correction still renames the pet.
-  for (const prompt of ['Sorry, her name is Rex', 'change her name to Rex'])
+  for (const prompt of ['Sorry, her name is Rex', 'change her name to Rex', 'Zed’s name is Rex'])
     assert.deepEqual(fillDraft({ name: 'Zed' }, prompt), { name: 'Rex' }, prompt);
   assert.equal(fillDraft({ name: 'Max (Jr', ownerName: 'Kim' }, 'she is 4').age, 4);
+  assert.equal(fillDraft({ name: 'Zed' }, 'the owner’s name is sam fox').ownerName, 'sam fox');
+  const sentence = await say('Change the owner to someone who lives far away now');
+  assert.doesNotMatch(sentence.answer, /is now/);
+  const both = await runPaw('sorry, she is 4, notes: naps', { ...context, draft }, persist, async () => ({
+    name: 'supply_checkin_details',
+    args: { pet: null, reference: false, ownerName: null, imageUrl: null, notes: 'naps', age: 4 },
+  }));
+  assert.equal(both.status, 'save');
+  assert.match(both.answer, /^The age is now 4 years old\.\nCreated a profile/);
   const query = await say('she is 4?');
   assert.equal(query.status, 'draft');
   assert.deepEqual(query.proposal, draft);

@@ -13,19 +13,27 @@ const unit =
   '(y(?:\\/?o|rs?|ears?)?|años?|m(?:\\/?o|os|ths?|onths?)?|mes(?:es)?|w(?:ks?|eeks?)?|semanas?|days?|d[ií]as?)' +
   '(?=old|[^a-zñí]|$)';
 const amount = new RegExp('(\\d+(?:\\.\\d+)?|\\ban?(?=[\\s-]))(?:[\\s-]*' + unit + ')?', 'g');
-// “4 years old and half a cup of kibble” is 4. A half of something else is not part of the age.
-const notFood =
-  '(?![\\s-]*(?:an?|of|the|her|his|its|their|cups?|scoops?|bowls?|cans?|pouch(?:es)?|packets?|portions?|servings?|' +
-  'tablets?|pills?|capsules?|chews?|treats?|doses?|tbsps?|tsps?|tablespoons?|teaspoons?|tazas?|oz|ounces?|lbs?|' +
-  'pounds?|kgs?|g|grams?|mls?|mg|hours?|hrs?|minutes?|mins?|miles?)\\b)';
-const mixed = new RegExp('(\\d+)[\\s-]+(?:(?:and|&)[\\s-]+)?(\\d)\\/([1-9])(?![\\d/])' + notFood, 'g');
-const andHalf = new RegExp(
-  '(?:(\\d+(?:\\.\\d+)?)[\\s-]*|\\b)(?:' +
-    unit +
-    ')?[\\s-]*(?:\\bold\\s+)?(?:\\b(?:and|plus|y)|&)[\\s-]+(?:(?:an?|1)[\\s-]+)?(?:half|medi[oa])\\b' +
-    notFood,
-  'g'
-);
+// What can follow an age. In “4 years old and half blind” the half is not part of the age.
+const closed =
+  '[\\s-]*(?:$|[^\\w\\s-]|(?:(?:the|her|his|its|their)\\s+)?(?:owner|name|(?:care\\s+)?notes?)\\b|' +
+  '(?:old|owned|belongs|and|but|who|he|she|it|they|is|has|with|now|please)\\b)';
+const closes = new RegExp('^' + closed);
+// The strict form adds a half or a fraction only when the age clearly ends there. The loose form always adds it.
+const added = (loose: boolean) => {
+  const next = loose ? '' : '(?=' + closed + '|[\\s-]*' + unit + ')';
+  return {
+    mixed: new RegExp('(\\d+)[\\s-]+(?:(?:and|&)[\\s-]+)?(\\d)\\/([1-9])(?![\\d/])' + next, 'g'),
+    andHalf: new RegExp(
+      '(?:(\\d+(?:\\.\\d+)?)[\\s-]*|\\b)(?:' +
+        unit +
+        ')?[\\s-]*(?:\\bold\\s+)?(?:\\b(?:and|plus|y)|&)[\\s-]+(?:(?:an?|1)[\\s-]+)?(?:half|medi[oa])\\b' +
+        next,
+      'g'
+    ),
+  };
+};
+const strictly = added(false);
+const loosely = added(true);
 const halfOf = new RegExp('\\bhalf[\\s-]+(?:of[\\s-]+)?(?:an?[\\s-]+)?(?=' + unit + ')', 'g');
 
 type Age = {
@@ -37,7 +45,8 @@ type Age = {
 };
 
 // Write number words, fractions and halves as decimals, so “two and a half” is one number.
-function decimals(message: string) {
+function decimals(message: string, loose: boolean) {
+  const { mixed, andHalf } = loose ? loosely : strictly;
   return words
     .split(' ')
     .reduce(
@@ -45,7 +54,7 @@ function decimals(message: string) {
       message.toLowerCase()
     )
     .replace(/½/g, ' 1/2')
-    .replace(/(\band|&)\s+1\/2(?=\s*(?:$|[^\s\w/]|old))/g, '$1 half')
+    .replace(/(\band|&)\s+1\/2(?![\d/])/g, '$1 half')
     .replace(/(\d),(\d)/g, '$1.$2')
     .replace(/(^|[^\d.])\.(?=\d)/g, (_, before) => before + '0.')
     .replace(mixed, (_, n, top, bottom) => String(+n + top / bottom))
@@ -56,8 +65,8 @@ function decimals(message: string) {
     .replace(halfOf, '0.5 ');
 }
 
-function read(message: string) {
-  const text = decimals(message);
+function read(message: string, loose = false) {
+  const text = decimals(message, loose);
   const ages: Age[] = [];
   for (const match of Array.from(text.matchAll(amount))) {
     const [all, value, name] = match;
@@ -69,14 +78,17 @@ function read(message: string) {
     const end = start + all.length;
     const last = ages[ages.length - 1];
     // “1 year and 7 months” is one age, so its first part never counts alone.
-    // “3 years old and 6 months on a diet” is 3, so after “old” the next part must end the age.
+    // “3 years old and 6 months on a diet” is 3, so after “old” or a comma the next part must end the age.
     // A stop between the parts needs an “and” or a short form, such as “1 yr. 6 mos.”.
     const gap =
       last && text.slice(last.end, start).match(/^(\.?[\s-]*(?:old\b)?)[\s,]*(and|&|\+|plus|y)?\s*$/);
     const short = last && /(?:yrs?|mos?|mths?|wks?)$/.test(text.slice(last.start, last.end));
     const between = gap?.[1].trim();
-    const ends = /^\s*(?:[,;.]|(?:old|owned|owner|belongs|(?:care )?notes?)\b|$)/.test(text.slice(end));
-    const joint = gap && (between?.endsWith('old') ? ends : gap[2] || !between || (between === '.' && short));
+    // “6 months with us” is a stay.
+    const ends = loose || (closes.test(text.slice(end)) && !/^\s*with\b/.test(text.slice(end)));
+    const comma = last && !gap?.[2] && text.slice(last.end, start).includes(',');
+    const joint =
+      gap && (between?.endsWith('old') || comma ? ends : gap[2] || !between || (between === '.' && short));
     if (joint && per && !last.units.includes(per) && (last.units.length || (gap[2] && per > 1))) {
       last.years += years;
       last.end = end;
@@ -122,6 +134,6 @@ export function findAge(message: string) {
   return age && saved(age.years);
 }
 
-// Every age in the message counts, because this only checks a value the model reported.
+// This only checks a value the model reported, so where the wording is unclear it accepts both readings.
 export const statesAge = (message: string, age: number) =>
-  read(message).ages.some(({ years }) => Math.abs(years - age) < 0.05);
+  [...read(message).ages, ...read(message, true).ages].some(({ years }) => Math.abs(years - age) < 0.05);

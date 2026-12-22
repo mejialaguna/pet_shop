@@ -236,7 +236,7 @@ function correction(message: string, draft: Draft): Draft | undefined {
         text !== text.toUpperCase() &&
         names.some(capital) &&
         names.every((word) => capital(word) || particle.test(word));
-      if (!written && !(isLinked && (verb || answers || /owner.*name/i.test(field)))) return;
+      if (!written && !(isLinked && (verb || answers || (isOwner && !draft.ownerName)))) return;
       fixes[isOwner || answers ? 'ownerName' : 'name'] = value;
       continue;
     }
