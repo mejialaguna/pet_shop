@@ -16,6 +16,7 @@ import { pawAgent } from '../src/lib/assistant/definition';
 import { lastPet, toMessages } from '../src/lib/assistant/history';
 import { localIntent, fillDraft } from '../src/lib/assistant/intent';
 import { plan, newGuest, Reply } from '../src/lib/assistant/plan';
+import { petFormSchema } from '../src/lib/validations';
 
 const now = new Date('2026-12-22T22:00:00Z');
 const guest: Guest = {
@@ -277,6 +278,12 @@ test('an answer that cannot be saved keeps the check-in and its details', async 
   for (const [prompt, age] of [
     ['3.5 yrs old', 3],
     ['18 months', 18],
+    ['1 year and 7 months', 1],
+    ['two and a half', 2],
+    ['2 years and a half', 2],
+    ['2 and 1/2 years', 2],
+    ['2 años y 6 meses', 2],
+    ['.5 years', 5],
     ['quite old', 9],
     ['0', 0],
   ] as const) {
@@ -349,6 +356,26 @@ test('fractions and months are saved in years and shown in plain words', async (
     ['7 months old', 0.58],
     ['1 year and 7 months', 1.58],
     ['10 weeks', 0.19],
+    ['1/2 year', 0.5],
+    ['3/4 year', 0.75],
+    ['a year old', 1],
+    ['a month old', 0.08],
+    ['a year and 3 months', 1.25],
+    ['2 and 1/2 years', 2.5],
+    ['2 years and 1/2', 2.5],
+    ['2½', 2.5],
+    ['.5 years', 0.5],
+    ['1 yr. and 6 mos.', 1.5],
+    ['1 yr. 6 mos.', 1.5],
+    ['3 years old and 6 months', 3.5],
+    ['1 year plus 6 months', 1.5],
+    ['3 years old, 6 months', 3.5],
+    ['2 years old and a half', 2.5],
+    ['2 años y 6 meses', 2.5],
+    ['2 años y medio', 2.5],
+    ['one year & a half', 1.5],
+    ['10 days', 0.03],
+    ['1 day', 0.01],
   ] as const) {
     const draft = { name: 'Zed', ownerName: 'Kim Ray', notes: 'Naps' };
     const reply = await runPaw(prompt, { ...context, draft }, persist, async () => ({
@@ -358,11 +385,49 @@ test('fractions and months are saved in years and shown in plain words', async (
     assert.equal(reply.status, 'save', prompt);
     assert.equal(reply.change.kind, 'create');
     assert.equal(reply.change.data.age, age);
+    // Local mode has no model, so it must read the same ages itself.
+    const local = await runPaw(prompt, { ...context, draft: { ...draft, notes: '' } }, persist);
+    assert.equal(local.status, 'draft', prompt);
+    assert.equal(local.proposal.age, age, prompt);
   }
+  const months = await runPaw('Set Luna’s age to 6 months', context, persist);
+  assert.equal(months.status, 'save');
+  assert.match(months.answer, /Age • 3 years old → 6 months old/);
+  assert.equal(localIntent('Check in Max, 6 months old, owned by Jo', []).age, 0.5);
+  // A length of time that is not an age stays out of the profile.
+  for (const stay of [
+    'for 2 weeks',
+    '2 weeks, notes: naps',
+    'sees the vet once a year',
+    'notes: tablets, 10 months',
+  ])
+    assert.equal(localIntent('Check in Max, owned by Jo, ' + stay, []).age, undefined, stay);
+  for (const said of [
+    'notes: naps, age 3',
+    'a 3 years old, 6 months with us',
+    'age 3. Owned by Jo',
+    'owned by Jo. Age 3. Notes: naps',
+    'a 3-year-old',
+    'aged 3',
+  ])
+    assert.equal(localIntent('Check in Max, ' + said, []).age, 3, said);
+  assert.equal(petFormSchema.shape.age.parse('2.555'), 2.56);
+  // The model can report a day exactly, which is under the smallest saved age.
+  const newborn = await runPaw(
+    '1 day',
+    { ...context, draft: { name: 'Zed', ownerName: 'Kim Ray' } },
+    persist,
+    async () => ({
+      name: 'supply_checkin_details',
+      args: { ...args, age: 1 / 365 },
+    })
+  );
+  assert.equal(newborn.status, 'draft');
+  assert.equal(newborn.proposal.age, 0.01);
   const edit = await runPaw('Set Luna’s age to 4.5yrs', context, persist);
   assert.equal(edit.status, 'save');
   assert.match(edit.answer, /Age • 3 years old → 4\.5 years old/);
-  const shown = [1, 2.5, 0.5, 0.08, 0.58, 1.58, 1.99, 0.99].map(ageText);
+  const shown = [1, 2.5, 0.5, 0.08, 0.58, 1.58, 1.99, 0.99, 0.04].map(ageText);
   assert.deepEqual(shown, [
     '1 year old',
     '2.5 years old',
@@ -372,7 +437,92 @@ test('fractions and months are saved in years and shown in plain words', async (
     '1 year, 7 months old',
     '2 years old',
     '1 year old',
+    '2 weeks old',
   ]);
+});
+
+test('a late correction fixes the detail and does not become the care note', async () => {
+  const draft = { name: 'Zed', ownerName: 'Kim Ray', age: 3 };
+  const say = (prompt: string) => runPaw(prompt, { ...context, draft }, persist);
+  for (const [prompt, fixed] of [
+    ['age is 4', { age: 4 }],
+    ['Sorry, she is 4', { age: 4 }],
+    ['Age 4', { age: 4 }],
+    ['sorry, age 4', { age: 4 }],
+    ['its 4', { age: 4 }],
+    ['Zed is 4', { age: 4 }],
+    ['4 weeks old', { age: 0.08 }],
+    ['change the age to 6 months', { age: 0.5 }],
+    ['her name is Rex', { name: 'Rex' }],
+    ['owner Sam Fox', { ownerName: 'Sam Fox' }],
+    ['owner is Sam Fox, age 4', { ownerName: 'Sam Fox', age: 4 }],
+    ['The owner is Ana de la Cruz', { ownerName: 'Ana de la Cruz' }],
+    ['could you change the age to 4', { age: 4 }],
+    ['Can you change the age to 4?', { age: 4 }],
+    ['his name is Max and he is 4', { name: 'Max', age: 4 }],
+    ['change the owner to sam fox', { ownerName: 'sam fox' }],
+    ['the owner is Sam Fox', { ownerName: 'Sam Fox' }],
+    ['Zed’s owner is Sam Fox and age is 1 year and 7 months', { ownerName: 'Sam Fox', age: 1.58 }],
+  ] as const) {
+    const reply = await say(prompt);
+    assert.equal(reply.status, 'draft', prompt);
+    assert.deepEqual(reply.proposal, { ...draft, ...fixed, notes: undefined, imageUrl: '' });
+    // The reply names each new value, so a wrong reading is visible before the save.
+    for (const value of Object.values(fixed))
+      assert(reply.answer.includes('is now ' + (typeof value === 'number' ? ageText(value) : value) + '.'));
+    assert.match(reply.answer, /What care notes/);
+  }
+  for (const note of [
+    'The owner is away until Friday',
+    'Sorry, the owner is late',
+    'Sorry, the owner is unavailable until 5',
+    'No, the owner is diabetic',
+    'sorry, the owner is sam fox',
+    'Owner will call at noon',
+    'Name tag is loose',
+    'Sorry, name tag missing',
+    'Sorry, owner forgot the leash',
+    'She is 2 days out of surgery',
+    'No treats',
+    '4 weeks',
+  ]) {
+    const reply = await say(note);
+    assert.equal(reply.status, 'save', note);
+    assert.equal(reply.change.kind, 'create');
+    assert.deepEqual(reply.change.data, { ...draft, notes: note, imageUrl: '' });
+  }
+  for (const owner of ['Kim Ray', 'kim ray']) {
+    const asked = await runPaw('her name is ' + owner, { ...context, draft: { name: 'Zed' } }, persist);
+    assert.equal(asked.status, 'draft');
+    assert.equal(asked.proposal.name, 'Zed');
+    assert.equal(asked.proposal.ownerName, owner);
+  }
+  for (const [prompt, details] of [
+    ['owner is Sam, 4 years old', { ownerName: 'Sam', age: 4 }],
+    ['owner: Sam Fox age 4', { ownerName: 'Sam Fox', age: 4 }],
+    ['owner is Sam Fox, notes: naps', { ownerName: 'Sam Fox', notes: 'naps' }],
+  ] as const)
+    assert.deepEqual(fillDraft({ name: 'Zed' }, prompt), { name: 'Zed', ...details });
+  // A request that names a saved pet changes that pet and not the arriving one.
+  for (const prompt of ['Change owner of Luna to Sam', 'Could you update owner name of Luna to Sam']) {
+    const other = await runPaw(prompt, { ...context, draft }, persist);
+    assert.equal(other.status, 'save', prompt);
+    assert.equal(other.change.kind, 'edit');
+    assert.equal(other.change.data.name, 'Luna');
+    assert.equal(other.change.data.ownerName, 'Sam');
+  }
+  const args = { pet: null, reference: false, ownerName: null, notes: null, imageUrl: null };
+  const model = await runPaw('sorry, she is 4', { ...context, draft }, persist, async () => ({
+    name: 'supply_checkin_details',
+    args: { ...args, age: 4 },
+  }));
+  assert.equal(model.status, 'draft');
+  assert.deepEqual(model.proposal, { ...draft, age: 4, notes: undefined, imageUrl: '' });
+  assert.match(model.answer, /^The age is now 4 years old\./);
+  assert.match(
+    pawAgent.checkInContext('notes'),
+    /corrects a name, owner or age, fill that field and leave notes null/
+  );
 });
 
 test('a care note that is too long names the limit and keeps the check-in open', async () => {
@@ -434,6 +584,7 @@ test('recover only unambiguous age commands when the model selects help', async 
   for (const message of [
     'Can you update Luna’s age to 4yrs?',
     'Could you please set luna age to 4years old?',
+    'Can you update Luna age to 4months?',
   ]) {
     assert.equal((await runPaw(message, context, persist, help)).status, 'save');
   }
@@ -441,7 +592,6 @@ test('recover only unambiguous age commands when the model selects help', async 
     'How old is Luna?',
     'Can you tell me how to update Luna’s age to 4yrs?',
     'Can you update Luna age to 4yrs if the owner agrees?',
-    'Can you update Luna age to 4months?',
     'Can you update Luna age to 4yrs or 5yrs?',
     'Can you update another Luna age to 4yrs?',
     'Don’t update Luna age to 4yrs.',
@@ -581,6 +731,13 @@ test('query_pets compares, filters and counts from the saved records', async () 
   assert.equal((await query({ minAge: 50 })).answer, 'No pets match.');
   assert.match((await query({ names: ['Rex'], status: 'here' })).answer, /Rex[\s\S]*Checked out/);
   assert.match((await query({ names: ['Olive'], minAge: 5 })).answer, /2 years old/);
+  pets.push(pet(4, 'Pip', 'Lee Moss', 0.58, true), pet(5, 'Dot', 'Lee Moss', 0.25, true));
+  assert.deepEqual((await query({ minAge: 7 / 12, maxAge: 1 })).names, ['Pip']);
+  assert.deepEqual((await query({ youngerThan: 7 / 12 })).names, ['Dot']);
+  assert.match(
+    (await query({ names: ['Dot'], measure: 'average_age' })).answer,
+    /is 3 months old, from 1 pet/
+  );
 });
 
 test('the model decides what the wording means, so no phrase list can block a clear request', async () => {

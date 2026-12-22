@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import type { Guest, PetEssentials } from '@/interfaces/Pet';
 
+import { findAge, parseAge } from './ages';
+
 export const actions = [
   'roster',
   'directory',
@@ -41,7 +43,7 @@ export const intentSchema = z.object({
   age: z
     .number()
     .describe(
-      'Years exactly as said, with any fraction: three and a half is 3.5 18 months is 1.5 and 10 weeks is 0.19. Never round to whole years'
+      'Years exactly as said, with any fraction: three and a half is 3.5, 18 months is 1.5, 10 weeks is 0.19. Never round to whole years'
     )
     .optional(),
   newName: z.string().max(100).optional(),
@@ -68,29 +70,24 @@ const clean = (text: string) =>
     .trim()
     .replace(/[.?!]+$/, '')
     .trim();
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function mentioned(text: string, name: string) {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp('(?:^|[^\\p{L}\\d])' + escaped + '(?=$|[^\\p{L}\\d])', 'iu').test(text);
+  return new RegExp('(?:^|[^\\p{L}\\d])' + escaped(name) + '(?=$|[^\\p{L}\\d])', 'iu').test(text);
 }
 
 const commandText = (message: string) =>
   clean(message).replace(/^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?/i, '');
 
-// Normalize a copy for age matching only. Keep the original prompt, names, URLs and notes intact.
-export function normalizeAgeUnits(text: string) {
-  return text
-    .replace(/\bage(?=\d)/gi, 'age ')
-    .replace(/\b(\d+)[ -]*(?:y\/?o|(?:yrs?|years?)(?:[ -]*old)?)\b/gi, '$1 years old');
-}
-
-// Only recover a missed command when the entire message specifies a named pet and an age in years.
+// Only recover a missed command when the entire message specifies a named pet and an age.
 export function directAgeEdit(message: string, pets: Guest[]): Intent | undefined {
-  const match = normalizeAgeUnits(commandText(message)).match(
-    /^(?:update|change|set|edit)\s+(.+?)(?:['’]s)?\s+age\b\s*,?\s*(?:to\s+|[:=]\s*)?(\d+(?:\.\d+)?)(?: years old)?$/i
+  const match = commandText(message).match(
+    /^(?:update|change|set|edit)\s+(.+?)(?:['’]s)?\s+age(?![a-z])\s*,?\s*(?:to\s+|[:=]\s*)?(.+)$/i
   );
   if (!match) return;
+  const age = parseAge(match[2]);
+  if (age === undefined) return;
   const pet = pets.find((p) => p.name.toLowerCase() === match[1].toLowerCase());
-  if (pet) return { action: 'edit', pet: pet.name, age: Number(match[2]) };
+  if (pet) return { action: 'edit', pet: pet.name, age };
 }
 
 export function localIntent(message: string, pets: Guest[]): Intent {
@@ -106,11 +103,8 @@ export function localIntent(message: string, pets: Guest[]): Intent {
   const ownerName = text.match(
     /(?:owned by|owner(?: name)?|belongs to)(?: is)?\s*[:=]?\s+(.+?)(?=,|;|\s+(?:age|notes?|care notes?|and notes?)\b|$)/i
   )?.[1];
-  const ageText = normalizeAgeUnits(text);
-  const age =
-    ageText.match(/\b(?:age(?:d)?|turns?)\s*(?:is|to|:|=)?\s*(\d+(?:\.\d+)?)\b(?!\.\d| months?)/i)?.[1] ??
-    ageText.match(/(?:^|[ ,])(\d+(?:\.\d+)?) years old\b/i)?.[1];
-  const notes = message.match(/(?:^|[,; ]+)(?:care )?notes?\s*(?:is|are|:|=|to)\s*(.+)$/i)?.[1]?.trim();
+  const noted = /(?:^|[,; ]+)(?:care )?notes?\s*(?:is|are|:|=|to)\s*(.+)$/i;
+  const notes = message.match(noted)?.[1]?.trim();
   const target = { pet: name, ownerName };
   if (command) {
     const selector = text.match(/owned by (.+?)(?=,|;|\s+(?:age|notes?|care notes?)\b|$)/i)?.[1];
@@ -136,8 +130,8 @@ export function localIntent(message: string, pets: Guest[]): Intent {
       } else if (/\bowner\b/i.test(field)) change.newOwnerName = value;
       else if (/\b(?:name|rename)\b/i.test(field)) change.newName = value;
       else if (/\bage\b/i.test(field)) {
-        const years = value ? normalizeAgeUnits(value).match(/^(\d+(?:\.\d+)?)(?: years old)?$/i)?.[1] : age;
-        if (years) change.age = Number(years);
+        const age = value ? parseAge(value) : findAge(part);
+        if (age !== undefined) change.age = age;
       }
     }
     return change;
@@ -165,7 +159,10 @@ export function localIntent(message: string, pets: Guest[]): Intent {
       action: 'checkin',
       pet: /^(?:him|her|them|it)$/i.test(arrival?.[1] ?? '') ? undefined : arrival?.[1] || name,
       ownerName,
-      age: age ? Number(age) : undefined,
+      // “Notes: naps, age 3” still gives the age, but “notes: tablets, 10 days” does not.
+      age:
+        findAge(text.replace(noted, '')) ??
+        parseAge(notes?.match(/[,;.]\s*age\b\s*(?:is\b|:|=)?\s*([^,;]+)/i)?.[1] ?? ''),
       notes,
     };
   }
@@ -191,9 +188,64 @@ export function localIntent(message: string, pets: Guest[]): Intent {
   return { action: 'help' };
 }
 
+const particle = /^(?:de|del|la|van|von|der|den|di|da|bin|al)$/;
+const capital = (word: string) => word[0] !== word[0].toLowerCase();
+
+// Read a reply that only corrects details, such as “sorry, she is 4” or “the owner is Sam Fox”.
+// Accept clear wording only. Anything else, such as “the owner is away”, stays a care note.
+function correction(message: string, draft: Draft): Draft | undefined {
+  const text = clean(message);
+  const opener = /^(?:(?:sorry|actually|oops|wait|no|correction|i mean|i meant)\b[\s,.:;-]*)+/i;
+  const opened = opener.test(text);
+  const body = commandText(text.replace(opener, ''));
+  const who = escaped(draft.name ?? '');
+  const whose = `(?:the|her|his|its|their|${who}(?:[’']s)?)`;
+  const being = `(?:(?:he|she|it|they|${who})(?:[’'](?:s|re)|\\s+is|\\s+are)|its)`;
+  const parts = body.split(
+    new RegExp(
+      `(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)(?=(?:${whose}\\s+)?(?:age|owner|name)\\b|${being}\\s)`,
+      'i'
+    )
+  );
+  const linked = '([’\\x27]s\\b\\s*|\\s*(?:is\\b|to\\b|should be\\b|:|=)\\s*|\\s+|(?=\\d))';
+  const given = new RegExp(
+    `^(change\\s+|update\\s+|set\\s+|make\\s+|correct\\s+)?(?:${whose}\\s+)?(age|owner(?:[’']s)?(?:\\s+name)?|name)${linked}(.+)$`,
+    'i'
+  );
+  const spoken = new RegExp(`^${being}\\s+(?:actually\\s+)?(.+)$`, 'i');
+  const fixes: Draft = {};
+  for (const part of parts) {
+    const [, verb, field, link, value = ''] = part.match(given) ?? [];
+    if (field && !/^age$/i.test(field)) {
+      const isOwner = /^owner/i.test(field);
+      const isLinked = !!link.trim();
+      if (!isOwner && !isLinked) return;
+      // “Her name is Kim Ray” answers “Who is the owner?”, unless the message corrects or names the pet.
+      const answers =
+        !isOwner && !draft.ownerName && !opened && !verb && !new RegExp(`^${who}`, 'i').test(part);
+      // Another detail in the value means that this is not only a name.
+      const mixed = /[,;:\d]|\b(?:age|notes?)\b|^(?:of|for)\b|\.\s/i;
+      const names = value.split(/\s+/);
+      if (names.length > 4 || mixed.test(value.replace(/^(?:dr|mrs?|ms)\.\s/i, ''))) return;
+      const written = names.some(capital) && names.every((word) => capital(word) || particle.test(word));
+      if (!written && !(isLinked && (verb || answers || /owner.*name/i.test(field)))) return;
+      fixes[isOwner || answers ? 'ownerName' : 'name'] = value;
+      continue;
+    }
+    // A bare “4 weeks” can be a note about the stay, so it needs “old” or a word such as “sorry”.
+    const said = field ? value : part.match(spoken)?.[1];
+    const age = said || opened || /old$/i.test(part) ? parseAge(said ?? part) : 0;
+    if (!age) return;
+    fixes.age = age;
+  }
+  return fixes;
+}
+
 export function fillDraft(draft: Draft, message: string): Draft {
   const next = { ...draft };
   if (!draft.name) return { ...draft, name: clean(message) };
+  const fixes = correction(message, draft);
+  if (fixes) return { ...draft, ...fixes };
   if (draft.ownerName && draft.age && !draft.notes)
     return { ...draft, notes: message.replace(/^(care )?notes?:\s*/i, '') };
   const info = localIntent('Check in Guest, ' + message, []);
@@ -202,7 +254,7 @@ export function fillDraft(draft: Draft, message: string): Draft {
   if (info.notes) next.notes = info.notes;
   if (!info.ownerName && !info.age && !info.notes) {
     if (!draft.ownerName) next.ownerName = clean(message);
-    else if (!draft.age) next.age = Number(message.match(/^\d+(?:\.\d+)?$/)?.[0]) || undefined;
+    else if (!draft.age) next.age = parseAge(clean(message)) || undefined;
     else next.notes = message.trim();
   }
   return next;
@@ -215,9 +267,13 @@ const question =
 
 export function localRequest(prompt: string, pets: Guest[], draft?: Draft): Intent {
   if (cancel.test(prompt)) return { action: 'cancel' };
+  const request = commandText(prompt);
   const newRequest =
-    /^(?:(?:can you|please) )?(?:check|checkin|checkout|update|rename|edit|change|show|set|list|tell me|add a note)\b/i;
-  if (draft && !question.test(prompt) && !prompt.endsWith('?') && !newRequest.test(prompt)) {
+    /^(?:check|checkin|checkout|update|rename|edit|change|show|set|list|tell me|add a note)\b/i;
+  const asks = prompt.endsWith('?');
+  // “Can you change the age to 4?” corrects the open check-in, even though it reads like a new request.
+  const corrects = draft?.name && (!asks || request !== clean(prompt)) && correction(prompt, draft);
+  if (draft && !question.test(prompt) && (corrects || (!asks && !newRequest.test(request)))) {
     const { name, ...fields } = fillDraft(draft, prompt);
     return { action: 'details', pet: name, ...fields };
   }
