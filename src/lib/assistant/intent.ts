@@ -17,12 +17,17 @@ export const actions = [
   'details',
   'checkout',
   'cancel',
+  'recall',
   'help',
 ] as const;
 export const intentSchema = z.object({
   action: z.enum(actions),
   asked: z.enum(['now', 'question', 'condition', 'negated', 'unclear']).optional(),
-  pet: z.string().max(100).describe('The pet’s name whenever the message contains it').optional(),
+  pet: z
+    .string()
+    .max(100)
+    .describe('The pet’s name whenever the message contains it or the chat makes clear which pet is meant')
+    .optional(),
   ownerName: z
     .string()
     .max(100)

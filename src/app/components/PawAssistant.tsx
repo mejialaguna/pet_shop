@@ -2,16 +2,27 @@
 
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
-import { FiArrowUp, FiCheck, FiChevronRight, FiLoader, FiMinus, FiX } from 'react-icons/fi';
+import {
+  FiArchive,
+  FiArrowLeft,
+  FiArrowUp,
+  FiCheck,
+  FiChevronRight,
+  FiLoader,
+  FiMinus,
+  FiPlus,
+  FiX,
+} from 'react-icons/fi';
 import { PiPawPrintFill, PiSparkleFill } from 'react-icons/pi';
 
-import { askPaw, conversation, resolvePaw } from '@/actions/assistant';
+import { askPaw, chats, conversation, resolvePaw } from '@/actions/assistant';
 import { Guest } from '@/interfaces/Pet';
 import { isHere } from '@/lib/pets';
 
 import Avatar from './Avatar';
 
 type Turn = Awaited<ReturnType<typeof conversation>>['entries'][number];
+type Archive = Awaited<ReturnType<typeof chats>>;
 interface Props {
   pets: Guest[];
   onSelect: (id: string) => void;
@@ -23,6 +34,10 @@ export default function PawAssistant({ pets, onSelect }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
   const [entries, setEntries] = useState<Turn[]>([]);
+  // undefined means not loaded yet, and null means a new chat with no messages.
+  const [session, setSession] = useState<string | null>();
+  const [archive, setArchive] = useState<Archive>();
+  const [browsing, setBrowsing] = useState(false);
   const [text, setText] = useState('');
   const [model, setModel] = useState<string | null>();
   const [busy, setBusy] = useState('');
@@ -33,6 +48,7 @@ export default function PawAssistant({ pets, onSelect }: Props) {
   const previousHeight = useRef(0);
   const input = useRef<HTMLTextAreaElement>(null);
   const minimize = useRef<HTMLButtonElement>(null);
+  const archiveTitle = useRef<HTMLHeadingElement>(null);
   const last = entries.at(-1);
   const suggestions = ['Who’s here?', 'Today’s summary', 'Dietary restrictions', 'Check in a pet'];
   const progress =
@@ -49,33 +65,64 @@ export default function PawAssistant({ pets, onSelect }: Props) {
         const focus = document.activeElement;
         // A pressed button is disabled while busy, which drops its focus. Small screens keep the keyboard closed.
         if (!busy && (focus === panel.current || focus === document.body)) {
-          const target = window.innerWidth > 720 ? input.current : panel.current;
+          const chat = window.innerWidth > 720 ? input.current : panel.current;
+          const target = browsing ? archiveTitle.current : chat;
           target?.focus({ preventScroll: true });
         }
       });
       return () => cancelAnimationFrame(frame);
     }
-  }, [open, minimized, last, busy, error]);
+  }, [open, minimized, last, busy, error, browsing]);
 
   function move(x: number, y: number) {
     panel.current?.style.setProperty('--paw-x', x + 'px');
     panel.current?.style.setProperty('--paw-y', y + 'px');
   }
 
-  async function load(previous = false) {
+  // Opens a chat, or the newest one when no chat is given.
+  async function load(id?: string, previous = false) {
     if (previous && feed.current) previousHeight.current = feed.current.scrollHeight - feed.current.scrollTop;
     setBusy(previous ? 'older' : 'loading');
     setError('');
     try {
-      const result = await conversation(previous ? entries[0]?.id : undefined);
+      const result = await conversation(id, previous ? entries[0]?.id : undefined);
+      setSession(result.sessionId);
       setModel(result.model);
-      setOlder(result.entries.length === 30);
+      setOlder(result.more);
       setEntries((old) => (previous ? [...result.entries, ...old] : result.entries));
+      setBrowsing(false);
     } catch {
-      setError('Cannot load messages. Reopen Paw Assistant to try again.');
+      setError('Cannot load this chat. Please try again.');
     } finally {
       setBusy('');
     }
+  }
+
+  async function browse(more = false) {
+    setBrowsing(true);
+    setBusy('loading');
+    setError('');
+    setAnnouncement('');
+    try {
+      const result = await chats(more ? archive?.chats.at(-1)?.updatedAt : undefined);
+      setArchive((old) => (more && old ? { ...result, chats: [...old.chats, ...result.chats] } : result));
+    } catch {
+      setError('Cannot load the archive. Please try again.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  // The chat is already saved, so leaving it is all that is needed to archive it.
+  function startNew() {
+    setSession(null);
+    setEntries([]);
+    setOlder(false);
+    setText('');
+    setError('');
+    setBrowsing(false);
+    setAnnouncement('New chat. The last one is in the archive.');
+    if (window.innerWidth > 720) input.current?.focus();
   }
 
   async function send(value: string) {
@@ -86,7 +133,12 @@ export default function PawAssistant({ pets, onSelect }: Props) {
     setError('');
     setAnnouncement('');
     try {
-      const result = await askPaw(prompt, Intl.DateTimeFormat().resolvedOptions().timeZone, last?.id);
+      const result = await askPaw(
+        prompt,
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        session ?? undefined,
+        last?.id
+      );
       if ('error' in result) {
         setError(result.error);
         return;
@@ -99,6 +151,7 @@ export default function PawAssistant({ pets, onSelect }: Props) {
         ),
         result,
       ]);
+      setSession(result.sessionId);
       setText('');
       setAnnouncement(result.answer);
       if (result.status === 'saved') onSelect(result.petIds[0]);
@@ -146,7 +199,8 @@ export default function PawAssistant({ pets, onSelect }: Props) {
       onOpenChange={(next) => {
         setOpen(next);
         setMinimized(false);
-        if (next && !busy) void load();
+        setBrowsing(false);
+        if (next && !busy && session !== null) void load(session);
       }}
     >
       <Dialog.Trigger className="paw-launch" aria-label="Paw Assistant">
@@ -201,7 +255,7 @@ export default function PawAssistant({ pets, onSelect }: Props) {
                 ) : model ? (
                   <span className="paw-model">
                     <PiSparkleFill aria-hidden="true" />
-                    Luna 
+                    Luna
                   </span>
                 ) : model === null ? (
                   'Local mode'
@@ -228,9 +282,78 @@ export default function PawAssistant({ pets, onSelect }: Props) {
             <p role="status">{progress || announcement}</p>
             <p role="alert">{error}</p>
           </div>
-          <div className="paw-feed" ref={feed} role="log" aria-live="off" aria-label="Conversation">
+          <nav className="paw-tools" aria-label="Chats">
+            <button
+              title="Finish this chat and start a new one"
+              disabled={!!busy || (!entries.length && !browsing)}
+              onClick={startNew}
+            >
+              <FiPlus /> New chat
+            </button>
+            <button
+              disabled={!!busy}
+              onClick={() => {
+                if (browsing) setBrowsing(false);
+                else void browse();
+              }}
+            >
+              {browsing ? <FiArrowLeft /> : <FiArchive />}
+              {browsing ? 'Back to chat' : 'Archive'}
+            </button>
+          </nav>
+          {browsing && (
+            <section className="paw-archive" aria-labelledby="paw-archive-title">
+              <h3 id="paw-archive-title" ref={archiveTitle} tabIndex={-1}>
+                Archive
+              </h3>
+              {archive && !archive.chats.length && !busy && <p>Your chats will show up here.</p>}
+              <ul>
+                {archive?.chats.map((chat) => {
+                  const pet = chat.petName ?? byId.get(chat.petId ?? '')?.name;
+                  return (
+                    <li key={chat.id}>
+                      <button disabled={!!busy} onClick={() => load(chat.id)}>
+                        <span>
+                          <strong>{pet ? pet + ' · ' + chat.title : chat.title}</strong>
+                          <small>
+                            {chat.updatedAt.toLocaleString(undefined, {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            })}
+                            {chat.unfinished && <b>Unfinished</b>}
+                            {chat.id === session && <b>Open now</b>}
+                          </small>
+                        </span>
+                        <FiChevronRight />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {archive?.more && (
+                <button className="older" disabled={!!busy} onClick={() => browse(true)}>
+                  Older chats
+                </button>
+              )}
+              {busy && (
+                <p className="paw-thinking">
+                  <FiLoader className="animate-spin" />
+                  {progress}
+                </p>
+              )}
+              {error && <p className="error">{error}</p>}
+            </section>
+          )}
+          <div
+            className="paw-feed"
+            hidden={browsing}
+            ref={feed}
+            role="log"
+            aria-live="off"
+            aria-label="Conversation"
+          >
             {older && (
-              <button className="older" disabled={!!busy} onClick={() => load(true)}>
+              <button className="older" disabled={!!busy} onClick={() => load(session ?? undefined, true)}>
                 Earlier messages
               </button>
             )}
@@ -318,7 +441,7 @@ export default function PawAssistant({ pets, onSelect }: Props) {
             )}
             {error && <p className="error">{error}</p>}
           </div>
-          <footer>
+          <footer hidden={browsing}>
             {!!entries.length && !['draft', 'pending'].includes(last?.status ?? '') && (
               <div className="quick-asks">
                 {suggestions.slice(0, 2).map((s) => (

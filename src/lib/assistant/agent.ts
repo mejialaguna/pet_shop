@@ -1,5 +1,6 @@
 import type { ZodIssue } from 'zod';
 
+import { chatFacts, Message, PastTurn, toMessages } from './history';
 import {
   Draft,
   Intent,
@@ -20,9 +21,15 @@ type Context = {
   timeZone: string;
   lastPetId?: string;
   draft?: Draft;
+  history?: PastTurn[];
 };
 
-type Interpreter = (message: string, tools: ToolDefinition[], missing?: keyof Draft) => Promise<ToolRequest>;
+type Interpreter = (
+  message: string,
+  tools: ToolDefinition[],
+  missing?: keyof Draft,
+  history?: Message[]
+) => Promise<ToolRequest>;
 
 // Everything the model may use to word an answer: the lookup and the pets it matched.
 export type Facts = {
@@ -30,7 +37,7 @@ export type Facts = {
   result: string;
   pets: { name: string; owner: string; age: number; status: string; careNotes: string }[];
 };
-type Composer = (message: string, facts: Facts) => Promise<string>;
+type Composer = (message: string, facts: Facts, history?: Message[]) => Promise<string>;
 
 const writes: Intent['action'][] = ['edit', 'append', 'remove', 'checkin', 'checkout', 'details'];
 const exactText: Intent['action'][] = [...writes, 'cancel'];
@@ -85,6 +92,7 @@ export async function runPaw<T>(
   const { draft } = context;
   const missing = draft && (['name', 'ownerName', 'age', 'notes'] as const).find((key) => !draft[key]);
   let byModel = false;
+  const messages = toMessages(context.history ?? []);
   const tools = createPawTools(async (intent) => {
     const reply = resolveIntent(prompt, context, intent, byModel);
     // Only questions get free wording. Saves, drafts, checkouts and refused edits keep exact text.
@@ -92,17 +100,21 @@ export async function runPaw<T>(
       const matched = context.pets.filter((p) => reply.petIds.includes(p.id));
       if (matched.length <= maxShared) {
         try {
-          const text = await compose(prompt, {
-            lookup: intent,
-            result: reply.answer.replace(/^Photo • .*$/m, '').trim(),
-            pets: matched.map((p) => ({
-              name: p.name,
-              owner: p.ownerName,
-              age: p.age,
-              status: isHere(p) ? 'checked in' : 'checked out',
-              careNotes: p.notes,
-            })),
-          });
+          const text = await compose(
+            prompt,
+            {
+              lookup: intent,
+              result: reply.answer.replace(/^Photo • .*$/m, '').trim(),
+              pets: matched.map((p) => ({
+                name: p.name,
+                owner: p.ownerName,
+                age: p.age,
+                status: isHere(p) ? 'checked in' : 'checked out',
+                careNotes: p.notes,
+              })),
+            },
+            messages
+          );
           // A list that leaves out a matched pet is wrong, so keep the standard answer instead.
           const listing = intent.action === 'query' && (intent.measure ?? 'list') === 'list';
           const complete = !listing || matched.every((p) => mentioned(text, p.name));
@@ -124,7 +136,8 @@ export async function runPaw<T>(
     const request = await interpret(
       prompt,
       tools.map((t) => t.definition),
-      missing
+      missing,
+      messages
     );
     const selected = tools.find((t) => t.definition.name === request.name);
     if (!selected)
@@ -146,6 +159,7 @@ export async function runPaw<T>(
 // Both paths then check the pet and every value against the message, because edits save immediately.
 function resolveIntent(prompt: string, context: Context, intent: Intent, byModel: boolean): Reply {
   const { pets, timeZone, lastPetId, draft } = context;
+  const { said, knowsPet, ownsPet } = chatFacts(prompt, byModel ? (context.history ?? []) : [], pets);
   if (intent.action === 'cancel') return noChange('Cancelled. No changes made.');
   const refuse = (answer: string) => keepOpen(noChange(answer), draft);
   // Keep an open check-in when the model finds no use for the reply, and ask for the missing detail again.
@@ -187,21 +201,26 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
     };
   }
   if (writing) {
-    if (intent.pet && !(continuing && intent.pet === draft?.name) && !mentioned(prompt, intent.pet))
+    if (intent.pet && !(continuing && intent.pet === draft?.name) && !knowsPet(intent.pet))
       return refuse('Please include the pet’s full name in your request.');
     if (intent.age !== undefined && (!Number.isInteger(intent.age) || intent.age < 1))
       return refuse('I can only save an age in whole years, starting at 1. No changes made.');
     // Never let model-supplied values overwrite a profile unless the user supplied them.
     const prior = continuing ? draft : undefined;
     const plain = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
-    const supplied = (value?: string) => !value || plain(prompt).includes(plain(value).replace(/[.!]+$/, ''));
+    const supplied = (value?: string) =>
+      !value || said.some((text) => plain(text).includes(plain(value).replace(/[.!]+$/, '')));
     if (
       !supplied(intent.newOwnerName) ||
       !supplied(intent.newName) ||
-      (intent.ownerName !== prior?.ownerName && !supplied(intent.ownerName)) ||
+      (intent.ownerName !== prior?.ownerName &&
+        !supplied(intent.ownerName) &&
+        !ownsPet(intent.pet, intent.ownerName!)) ||
       (intent.notes !== prior?.notes && !supplied(intent.notes)) ||
       (intent.imageUrl !== prior?.imageUrl && !supplied(intent.imageUrl)) ||
-      (intent.age !== undefined && intent.age !== prior?.age && !includesAge(prompt, intent.age))
+      (intent.age !== undefined &&
+        intent.age !== prior?.age &&
+        !said.some((text) => includesAge(text, intent.age!)))
     )
       return refuse(
         'I couldn’t match the proposed values to your message. Please include the exact changes.'

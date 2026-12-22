@@ -132,6 +132,7 @@ export function plan(
         (pets[0] ? '“Who owns ' + pets[0].name + '?”, ' : '') +
         'or “Check in a pet”.'
     );
+  if (action === 'recall') return answer('Scroll up to read this chat.');
   if (action === 'query') return queryPets(intent, pets, timeZone, now);
   if (action === 'directory')
     return answer(pets.length + (pets.length === 1 ? ' pet on file.' : ' pets on file.'), pets);

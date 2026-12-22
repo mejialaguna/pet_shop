@@ -55,6 +55,11 @@ const catalog: Record<Intent['action'], [string, string, readonly Field[]]> = {
     'The user only wants to stop or dismiss the request in progress. This cannot undo a saved change.',
     [],
   ],
+  recall: [
+    'recall_chat',
+    'Answer a question about this chat itself, such as what was said, asked or done earlier in it.',
+    [],
+  ],
   help: ['show_help', 'Explain supported operations without changing data.', []],
 };
 
