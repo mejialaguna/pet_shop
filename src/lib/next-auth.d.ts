@@ -4,13 +4,13 @@ import { User } from 'next-auth';
 declare module 'next-auth' {
   interface User {
     hasAccess: boolean;
+    demoAccess?: boolean;
     email: string;
   }
 
   interface Session {
     user: User & {
       id: string;
-      demoAccess?: boolean;
     };
   }
 }

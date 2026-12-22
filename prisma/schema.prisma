@@ -11,11 +11,13 @@ datasource db {
 }
 
 model User {
-  id        String  @id @default(cuid())
-  name      String
-  email     String  @unique
-  password  String
-  hasAccess Boolean @default(false)
+  id         String  @id @default(cuid())
+  name       String
+  email      String  @unique
+  password   String
+  hasAccess  Boolean @default(false)
+  // Set by the simulated checkout. It never counts as paid.
+  demoAccess Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
