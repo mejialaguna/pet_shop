@@ -17,7 +17,9 @@ Reconnect or refresh the database list after restoring a database. Select `petSh
 
 ## Docker alternative
 
-The Compose service runs PostgreSQL 15 and mounts the local `postgres/` directory. It stores data separately from Homebrew PostgreSQL. Both servers default to port 5432. Changes to one database do not sync to the other.
+Older versions kept this data in `postgres/`. To keep an existing database, stop the service and run `mv postgres .postgres-data` once.
+
+The Compose service runs PostgreSQL 15 and mounts the local `.postgres-data/` directory, which git ignores. It stores data separately from Homebrew PostgreSQL. Both servers default to port 5432. Changes to one database do not sync to the other.
 
 For a Docker setup, ensure the port is available and the connection settings match `DB_USER`, `DB_NAME` and `DB_PASSWORD`. Run `docker compose up -d postgres-db` and check migration status before applying migrations.
 

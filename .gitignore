@@ -41,4 +41,4 @@ next-env.d.ts
 prisma/dev.db
 
 # local Docker database files
-/postgres/
+/.postgres-data/
