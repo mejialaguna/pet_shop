@@ -33,7 +33,12 @@ export const intentSchema = z.object({
     .boolean()
     .describe('true when no pet is named and a word such as she, him, it or that pet points to the last pet')
     .optional(),
-  age: z.number().int().optional(),
+  age: z
+    .number()
+    .describe(
+      'Years exactly as said, with any fraction: three and a half is 3.5 and 18 months is 1.5. Never round'
+    )
+    .optional(),
   newName: z.string().max(100).optional(),
   notes: z.string().max(1000).optional(),
   imageUrl: z.string().max(1500).optional(),

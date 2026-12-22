@@ -171,7 +171,8 @@ test('draft replies collect missing information and never request permission for
   assert.equal(result.change.kind, 'create');
   assert.deepEqual(result.change.data, { ...draft, notes: 'Bring water', imageUrl: '' });
   const interrupted = await runPaw('Who is here?', { ...context, draft }, persist);
-  assert.equal(interrupted.status, 'answered');
+  assert.equal(interrupted.status, 'draft');
+  assert.match(interrupted.answer, /1 pet is checked in[\s\S]*What care notes should I add/);
   const returning = { ...guest, visits: [] };
   const existing = await runPaw('Luna', { ...context, draft: {}, pets: [returning] }, persist);
   assert.equal(existing.status, 'save');
@@ -260,6 +261,39 @@ test('special characters in a pet name do not break requests for any pet', async
   assert.deepEqual((await runPaw('Tell me about Bo {jr}', { ...context, pets }, persist)).petIds, [
     pets[1].id,
   ]);
+});
+
+test('an answer that cannot be saved keeps the check-in and its details', async () => {
+  const draft = { name: 'Zed', ownerName: 'Kim Ray' };
+  const args = { pet: null, reference: false, ownerName: null, notes: null, imageUrl: null };
+  const say = (prompt: string, age: number, open: object = draft) =>
+    runPaw(prompt, { ...context, draft: open }, persist, async () => ({
+      name: 'supply_checkin_details',
+      args: { ...args, age },
+    }));
+  for (const [prompt, age] of [
+    ['3.5 yrs old', 3.5],
+    ['3.5 yrs old', 3],
+    ['three and a half', 3.5],
+    ['6 months', 0.5],
+  ] as const) {
+    const reply = await say(prompt, age);
+    assert.equal(reply.status, 'draft', prompt);
+    assert.deepEqual(reply.proposal, draft);
+    assert.match(reply.answer, /Check-in for Zed • How old is the pet in whole years/);
+  }
+  assert.match((await say('3.5 yrs old', 3.5)).answer, /only save an age in whole years/);
+  const next = await say('3 yrs old', 3);
+  assert.equal(next.status, 'draft');
+  assert.deepEqual(next.proposal, { ...draft, age: 3, notes: undefined, imageUrl: '' });
+  const stop = await runPaw('cancel', { ...context, draft }, persist, async () => ({
+    name: 'cancel_request',
+    args: {},
+  }));
+  assert.equal(stop.status, 'answered');
+  const here = await runPaw('Luna', { ...context, draft: {} }, persist);
+  assert.equal(here.status, 'answered');
+  assert.match(here.answer, /already checked in/);
 });
 
 test('a care note that is too long names the limit and keeps the check-in open', async () => {

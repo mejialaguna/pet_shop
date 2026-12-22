@@ -41,6 +41,15 @@ function noChange(answer: string): Reply {
   return { answer, petIds: [], status: 'answered' };
 }
 
+// An open check-in ends only when it is saved, cancelled or cannot continue. Anything else answers and asks again.
+function keepOpen(reply: Reply, draft?: Draft): Reply {
+  if (!draft || reply.status !== 'answered') return reply;
+  const next = newGuest(draft);
+  if (next.status !== 'draft') return reply;
+  const title = draft.name ? 'Check-in for ' + draft.name : 'Check-in';
+  return { ...next, answer: reply.answer + '\n' + title + ' • ' + next.answer, petIds: reply.petIds };
+}
+
 // Say which detail is too long, and keep an open check-in so its details are not lost.
 function invalid(issue: ZodIssue | undefined, draft?: Draft): Reply {
   const field = issue?.path[0];
@@ -53,7 +62,7 @@ function invalid(issue: ZodIssue | undefined, draft?: Draft): Reply {
         Number(issue.maximum).toLocaleString('en-US') +
         ' characters. No changes made.'
       : 'I couldn’t verify those details. No changes made.';
-  return draft ? { answer, petIds: [], status: 'draft', proposal: draft } : noChange(answer);
+  return keepOpen(noChange(answer), draft);
 }
 
 function includesAge(prompt: string, age: number) {
@@ -103,7 +112,9 @@ export async function runPaw<T>(
         }
       }
     }
-    return persist(reply);
+    return persist(
+      writes.includes(intent.action) || intent.action === 'cancel' ? reply : keepOpen(reply, draft)
+    );
   }, !!missing);
   // An exact command has one valid tool. Run it through the same validation and transaction
   // as a model-selected edit, without letting a second interpretation change the operation.
@@ -116,7 +127,8 @@ export async function runPaw<T>(
       missing
     );
     const selected = tools.find((t) => t.definition.name === request.name);
-    if (!selected) return persist(noChange('That operation is unavailable. No changes made.'));
+    if (!selected)
+      return persist(keepOpen(noChange('That operation is unavailable. No changes made.'), draft));
     const parsed = selected.schema.safeParse(request.args);
     if (!parsed.success) return persist(invalid(parsed.error.issues[0], draft));
     byModel = true;
@@ -135,6 +147,7 @@ export async function runPaw<T>(
 function resolveIntent(prompt: string, context: Context, intent: Intent, byModel: boolean): Reply {
   const { pets, timeZone, lastPetId, draft } = context;
   if (intent.action === 'cancel') return noChange('Cancelled. No changes made.');
+  const refuse = (answer: string) => keepOpen(noChange(answer), draft);
   // Keep an open check-in when the model finds no use for the reply, and ask for the missing detail again.
   if (byModel && draft && intent.action === 'help') {
     const again = newGuest(draft);
@@ -159,10 +172,10 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
   const refused = byModel
     ? writing && intent.action !== 'details' && intent.asked !== 'now'
     : writing && localRefusal(prompt, intent);
-  if (refused) return noChange('No changes made. Tell me the pet’s name and what you’d like to do.');
+  if (refused) return refuse('No changes made. Tell me the pet’s name and what you’d like to do.');
   const continuing = intent.action === 'details';
   if (continuing) {
-    if (!draft) return noChange('Which pet would you like to check in?');
+    if (!draft) return refuse('Which pet would you like to check in?');
     const { pet, age, ownerName, notes, imageUrl } = intent;
     intent = {
       action: 'checkin',
@@ -175,7 +188,9 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
   }
   if (writing) {
     if (intent.pet && !(continuing && intent.pet === draft?.name) && !mentioned(prompt, intent.pet))
-      return noChange('Please include the pet’s full name in your request.');
+      return refuse('Please include the pet’s full name in your request.');
+    if (intent.age !== undefined && (!Number.isInteger(intent.age) || intent.age < 1))
+      return refuse('I can only save an age in whole years, starting at 1. No changes made.');
     // Never let model-supplied values overwrite a profile unless the user supplied them.
     const prior = continuing ? draft : undefined;
     const plain = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -188,14 +203,14 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
       (intent.imageUrl !== prior?.imageUrl && !supplied(intent.imageUrl)) ||
       (intent.age !== undefined && intent.age !== prior?.age && !includesAge(prompt, intent.age))
     )
-      return noChange(
+      return refuse(
         'I couldn’t match the proposed values to your message. Please include the exact changes.'
       );
     const fields = [intent.pet, intent.newName, intent.notes, intent.ownerName, intent.newOwnerName];
     const otherPet = pets.some(
       (p) => mentioned(prompt, p.name) && !fields.some((field) => field && mentioned(field, p.name))
     );
-    if (otherPet) return noChange('Please request changes for one pet at a time, using their full name.');
+    if (otherPet) return refuse('Please request changes for one pet at a time, using their full name.');
   }
   // A question that names no pet can only mean the last one. A change needs the model to say so.
   const followUp = byModel ? intent.reference || !writing : localFollowUp(prompt, intent);
@@ -205,6 +220,6 @@ function resolveIntent(prompt: string, context: Context, intent: Intent, byModel
     ((byModel && needsPet.includes(intent.action) && !followUp) ||
       (followUp && needsPet.includes(intent.action) && !lastPetId))
   )
-    return noChange('Which pet do you mean? Include their full name.');
+    return refuse('Which pet do you mean? Include their full name.');
   return plan(intent, pets, timeZone, followUp && !draft ? lastPetId : undefined);
 }
